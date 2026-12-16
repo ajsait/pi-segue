@@ -1,6 +1,6 @@
 {
   "name": "pi-segue",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Automatic session rotation for the Pi coding agent: at a context threshold, checkpoint the task, open a fresh conversation and continue.",
   "keywords": [
     "pi-package",
