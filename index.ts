@@ -438,7 +438,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 			}),
 			note: Type.String({ description: "Self-contained handoff for the next conversation." }),
 			updated: Type.Optional(Type.Array(Type.String(), { description: "Checkpoint or progress files written for this checkpoint (must be modified after the request)." })),
-			references: Type.Optional(Type.Array(Type.String(), { description: "Other files the next conversation should read first (must exist)." })),
+			references: Type.Optional(Type.Array(Type.String(), { description: "The few files the next conversation needs for its next action (must exist; about five at most)." })),
 		}),
 		defaultActive: false,
 		async execute(_id, params, _signal, _onUpdate, ctx) {

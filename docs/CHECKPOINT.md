@@ -4,7 +4,7 @@ Updated: 2026-12-17 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.3.
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~1130 lines incl. helpers and comments), unit tests, 35 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~1130 lines incl. helpers and comments), unit tests (20), 35 scripted RPC
 scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -14,8 +14,28 @@ scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live st
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
   required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
 - Released **v0.1.0**, **v0.2.0**, **v0.3.0** and **v0.3.1** (GitHub releases and tags). Not published to npm.
-- Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
+- Installed globally from git (user scope, `~/.pi/agent/settings.json`), updated with `pi update --extensions`;
+  0.3.1 installed 2026-12-17. New users: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## Unreleased slice (branch `feat/leaner-recovery`): leaner recovery, background jobs, lasting locations
+
+Follow-up to the vial feedback: the instructions given to vial's own prompts that apply to any project went into
+pi-segue's defaults. Model policy as dated decisions stayed vial-only (quota management; 0.3.1 already records
+the model and thinking level).
+
+- Default recovery prompt: instructions + checkpoint, other files only as the next action needs them, check
+  background processes, never relaunch a running one. Was "any files the checkpoint names".
+- Default checkpoint prompt: background processes (command, PID, log path, how to check), nothing needed in /tmp.
+- Fixed mechanism and tool description (apply to custom prompts too): `references` = the few files (about five)
+  the next action needs. The document labels them "Files for the next action (open as needed)" (was "Read first").
+- Examples updated with the same points.
+
+Verified 2026-12-17 on Pi 1.10.0, macOS: typecheck; unit 20/20 (4 new on prompt and label text), **red** first
+(4 failures); scripted `auto` now asserts the request carries the jobs and few-references rules and the kickoff
+the read-as-needed rule: **red** before the change, green after; full scripted 35/35 passed; TUI 7/7 passed.
+Not verified: whether real agents read less. The scripted model ignores wording; a paid live A/B was not run.
+To be measured on the vial chain (first-10-reply token count per conversation, 50–93k before).
 
 ## 0.3.1 slice (PR #6, released 0.3.1): checkpoint facts for worktrees, model and thinking
 

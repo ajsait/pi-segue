@@ -172,7 +172,7 @@ export function renderCheckpointDocument(opts: {
 		for (const file of files) lines.push(`  - ${file.absolute}`);
 	}
 	if (opts.references?.length) {
-		lines.push(`- Read first:`);
+		lines.push(`- Files for the next action (open as needed):`);
 		for (const ref of opts.references) lines.push(`  - ${ref}`);
 	}
 	lines.push(``, `## Handoff note`, ``, input.note.trim(), ``);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gitProbeDirs, renderCheckpointDocument, validateCheckpoint } from "../../lib/checkpoint.ts";
+import { buildCheckpointRequest, buildKickoff, DEFAULT_CHECKPOINT_PROMPT, DEFAULT_RECOVERY_PROMPT } from "../../lib/prompts.ts";
 import { compactionSettings, DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
 
 const compaction = { enabled: true, reserveTokens: 16_384 };
@@ -177,4 +178,29 @@ test("git is probed in the working directory and each named file's directory, on
 		"/w/private",
 		"/tmp",
 	]);
+});
+
+test("the default checkpoint prompt asks for running background jobs and lasting locations", () => {
+	assert.match(DEFAULT_CHECKPOINT_PROMPT, /background processes/);
+	assert.match(DEFAULT_CHECKPOINT_PROMPT, /PID, log path/);
+	assert.match(DEFAULT_CHECKPOINT_PROMPT, /\/tmp/);
+});
+
+test("the default recovery prompt reads only what the next action needs and never relaunches running jobs", () => {
+	assert.doesNotMatch(DEFAULT_RECOVERY_PROMPT, /any files the checkpoint names/);
+	assert.match(DEFAULT_RECOVERY_PROMPT, /only as the next action needs them/);
+	assert.match(DEFAULT_RECOVERY_PROMPT, /never relaunch/);
+});
+
+test("a custom checkpoint prompt still gets the few-references rule; the kickoff carries the checkpoint", () => {
+	const request = buildCheckpointRequest("Custom project prompt.", { requiredFiles: [], minNoteChars: 200, reason: "r" });
+	assert.match(request, /Custom project prompt\./);
+	assert.match(request, /about five at most/);
+	assert.match(buildKickoff("Custom recovery.", { path: "/s.segue.md", document: "DOC" }), /Custom recovery\.[\s\S]*<checkpoint file="\/s.segue.md">\nDOC/);
+});
+
+test("named files are offered to open as needed, not to read first", () => {
+	const doc = renderCheckpointDocument({ ...baseRender, facts: { cwd: "/w", repos: [] }, references: ["/w/spec.md"] });
+	assert.match(doc, /- Files for the next action \(open as needed\):\n {2}- \/w\/spec.md/);
+	assert.doesNotMatch(doc, /Read first/);
 });

@@ -1,6 +1,8 @@
 You are continuing an existing task after automatic session rotation.
 
-Read the applicable project instructions and latest checkpoint.
+Read the applicable project instructions and latest checkpoint. Open other files only as the next action needs them.
+
+Check on any background processes the checkpoint lists; never relaunch one that is still running.
 
 Verify the actual project and repository state against the checkpoint.
 
