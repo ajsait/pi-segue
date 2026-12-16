@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements` (local, unpushed) on top of `main`, public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements` (PR #2) on top of `main`, public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -19,7 +19,7 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 
 ## Unreleased slice (branch `improvements`)
 
-Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scripted RPC scenarios (two full runs), 5/5 TUI variants, 9 live Haiku probe trials. Not yet run in CI (branch not pushed).
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scripted RPC scenarios (two full runs), 5/5 TUI variants, 9 live Haiku probe trials. CI (ubuntu, Pi 1.10.0 and latest) green on PR #2: all 30 scripted scenarios and TUI `plain`, `lull`, `typing` pass on both; `steer-end` and `steer-cancelled` went through the hold there too; Orca TUI variants skip (no Orca extensions on runners).
 
 - **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
   `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
@@ -72,8 +72,8 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- Push `ajsait/improvements` and open a PR (needs the owner's approval: external action); CI has not run the new
-  scenarios yet. Watch TUI `typing` and the timing-sensitive `steer-*` scenarios on Linux runners.
+- PR #2 (https://github.com/ajsait/pi-segue/pull/2) awaits code-owner review and merge by @ajsait. A release
+  (version bump, CHANGELOG section, tag) is a separate decision.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
