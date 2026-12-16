@@ -80,6 +80,11 @@ function decide(messages: any[]): Block[] | "fail" {
 		if (SCENARIO === "complete" || SCENARIO === "blocked") {
 			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: SCENARIO, note: `Task ${SCENARIO}. DONE_THROUGH=${done}` } }];
 		}
+		// blocked-resume: blocked (waiting for approval) until a user message says "approved".
+		const approved = messages.some((m) => m.role === "user" && textOf(m).includes("approved"));
+		if (SCENARIO === "blocked-resume" && !approved) {
+			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "blocked", note: `Waiting for approval. DONE_THROUGH=${done}` } }];
+		}
 		const wrote = sinceReq.some((m) => m.role === "assistant" && m.content?.some((p: any) => p.type === "toolCall" && p.name === "write"));
 		const rejected = reqResult?.isError && textOf(reqResult).includes("Checkpoint rejected");
 		if (SCENARIO === "invalid") {
@@ -124,6 +129,20 @@ export default function (pi: ExtensionAPI): void {
 			return { cancel: true };
 		});
 	}
+	// Simulates another extension sending a user message right after the checkpoint is saved (SEGUE_EXT_INPUT=1).
+	if (process.env.SEGUE_EXT_INPUT === "1") {
+		let sent = false;
+		pi.on("tool_result", (event) => {
+			if (sent || event.toolName !== "segue_checkpoint" || event.isError) return;
+			sent = true;
+			pi.sendUserMessage("EXT_NOTE from another extension", { deliverAs: "followUp" });
+		});
+	}
+	// /ext-say <text>: another extension sending a user message (input source "extension").
+	pi.registerCommand("ext-say", {
+		description: "test only",
+		handler: async (args) => pi.sendUserMessage(args),
+	});
 	pi.registerProvider("segue-test", {
 		baseUrl: "http://127.0.0.1/unused",
 		apiKey: "test-only",

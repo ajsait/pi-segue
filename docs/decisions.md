@@ -21,7 +21,7 @@ deadlocks or aborts the running turn; replacing a session mid-tool would lose wo
 
 **Decision.** The lifecycle is:
 
-1. `turn_end` (run active, outcome `completed`): if enabled and `getContextUsage().tokens ≥ threshold`,
+1. `turn_end` (run active, outcome `completed`, the turn made tool calls): if enabled and `getContextUsage().tokens ≥ threshold`,
    return a `custom_message` draft with the checkpoint prompt and `continue: true`. Pi guarantees a next
    request, so the agent sees the request at its next step without aborting anything.
 2. The agent finishes the current step and calls `segue_checkpoint` (activated only while a checkpoint is
@@ -33,6 +33,11 @@ deadlocks or aborts the running turn; replacing a session mid-tool would lose wo
 5. The command calls `ctx.newSession({ parentSession, setup, withSession })`. `setup` writes a carry entry;
    the new extension instance adopts it in `session_start`; `withSession` sends the kickoff with
    `sendMessage(..., { triggerTurn: true })` **without awaiting the run**, inside try/catch.
+
+A turn without tool calls is the run's final reply, so it never starts a checkpoint. Checkpointing there forced an
+unrequested turn and replaced the screen holding the reply; the user's last instructions then survived only if the
+agent wrote them into the note (scripted `final-reply`: the scripted model, which doesn't, went past "steps 1 to 4").
+`event.continue` can't detect a final reply: it is false unless an extension proposes a continuation.
 
 **Consequences.** Never replaces a session during tool execution; uses only documented APIs; each
 rotation command returns promptly (no nesting, old sessions can be garbage-collected). A random token
@@ -78,8 +83,11 @@ first (for example, a single huge tool result), rotation simply happens later in
   the first turn; a session starting just below the threshold then rotated every couple of steps until
   `maxRotations`. The guard counts turns rather than a token fraction so tight but productive thresholds
   still work.
-- `status: complete` or `blocked` never rotates and pauses automation for that conversation. Nothing
-  continues a task the agent reported complete; a pending approval stays pending.
+- `status: complete` or `blocked` never rotates and pauses automation until the user's next message (typed or
+  sent over RPC; not another extension's). Nothing continues a task the agent reported complete; a pending
+  approval stays pending. Originally the pause lasted until `/segue on`: after the user answered a `blocked`
+  question, the continued work never rotated (live run 5 needed `/segue now`; scripted `blocked-resume` reached
+  58k against a 20k threshold). Re-arming only watches the threshold again; it starts no work.
 - Escape (aborted run) or a failed run (provider error) during checkpointing cancels the rotation and pauses;
   `/segue now` retries. Without this a failed checkpoint turn left pi-segue waiting forever.
 - User input that arrives while a rotation is pending is never dropped and never lands in a turn whose tools

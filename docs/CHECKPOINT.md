@@ -1,11 +1,11 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.2.0), public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements-2` (PR #4, after 0.2.0), public at github.com/ajsait/pi-segue
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 30 scripted RPC
-scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
+MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 34 scripted RPC
+scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -16,6 +16,47 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 - Released **v0.1.0** and **v0.2.0** (GitHub releases and tags). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## Unreleased slice: final reply, blocked/complete re-arm, extension input
+
+Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 34/34 scripted RPC scenarios (after the review follow-ups), 7/7 TUI variants. PR #4
+CI (ubuntu, Pi 1.10.0 and latest) green: all 33 scenarios (before `blocked-extension` was added), TUI `plain`, `lull`, `typing`, `paused`, `blocked` (Orca
+variants skip). First CI run failed: the colour reference `(main)` doesn't exist on runners, where git defaults to `master`.
+The TUI harness now runs `git init -b main`. Each
+slice test-first: the red run is recorded before the fix.
+
+- **Fixed: a run's final reply could start a rotation.** If the turn that crossed the threshold had no tool calls (an
+  answer, a question for the user), pi-segue forced a checkpoint turn and rotated. The reply left the screen, and the user's
+  last instructions survived only if the agent put them in the note. New scripted `final-reply` (threshold crossed by
+  "ALL_DONE" after "steps 1 to 4"): **red** before the fix (rotated; the scripted model, which doesn't carry the user's limit into its note, did steps 5–6), green
+  after (no request; the next prompt rotates at its first tool turn; steps once each). Tried `event.continue` first:
+  it is false at every turn unless an extension proposes a continuation, so 29/31 scenarios stopped rotating. Now uses
+  `event.toolResults.length === 0`. Red/green re-confirmed by stashing the fix (HEAD `index.ts`: FAIL; fixed: PASS).
+- **Fixed: after `blocked`/`complete`, automatic rotation stayed off until `/segue on`.** New scripted
+  `blocked-resume`: the agent reports blocked after step 4; the user replies "approved, continue". **Red** before
+  the fix: steps 5–12 all ran in the first conversation, context peaked at 58k (measured from the session file) against a 20k threshold, no rotation.
+  Now the pause is marked `untilUserInput`. The next `input` from the user (interactive/RPC, not another
+  extension) re-arms watching. Green: no work before the answer, one rotation after it, steps once each. ADR-0006 updated.
+- **Checked, not a bug: another extension's `sendUserMessage` right after the checkpoint.** New scripted
+  `extension-input` (a test extension sends a follow-up on the `segue_checkpoint` result). Passed first time,
+  3/3: held, delivered once in the new session, no blocked turn. With extension input excluded from the hold
+  (temporary change, reverted) it also passes: Pi queues it, the rotation is postponed, and it's delivered once in the
+  old session. Both routes are safe, so there's no code change. The scenario stays as a regression guard (loss,
+  duplication, dead turn).
+- **Footer status colours** (asked from a screenshot: `↻ 250k` was white under a dim footer). The status was
+  plain text, which Pi prints verbatim. TUI checks compare the status cell with what Pi draws on the same screen
+  (an independent reference): the footer path line (theme `dim`) and a `Warning:` notice (theme `warning`).
+  - Harness fix first: Pi's default theme draws `dim` as SGR 2 (faint), which pyte drops, so the first version of the
+    check passed with no fix (every cell `default`). `COLORTERM=truecolor` didn't change that. `tui.py`'s `Screen`
+    now records faint (in pyte's unused blink attribute). The check then went red: status `('default', False)`, footer
+    `('default', True)`.
+  - Watching `↻ 20k` → dim: red → green in all four companion variants.
+  - Found on the way: styled text reached RPC clients as raw ANSI (`\x1b[39m\x1b[2m↻ 20k…`). `auto` now asserts RPC
+    status text has no escapes: red → green by styling only when `ctx.mode === "tui"`.
+  - New TUI `paused` (`maxRotations: 1`): `↻ paused` vs the yellow `Warning:` (`cdcd00`). Red → green with `warning`.
+  - New TUI `blocked`: after `blocked`, `↻ paused` dim. Red (it was yellow after the previous slice) → green.
+  - `↻ checkpointing` / `↻ rotating` stay plain (normal text, brighter than the dim footer). Accent was considered,
+    but nothing on screen gives a reliable accent reference to test against.
 
 ## 0.2.0 slice (PR #2)
 
@@ -72,7 +113,24 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- None required. Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
+- Done (review follow-up for PR #4): review findings fixed (measured 58k figure, no overclaim from the scripted
+  model, header/state, README wrapping, `} else if`, dead assertion in `final-reply`, `colour_of` → `style_of`). New
+  scripted `blocked-extension` (`/ext-say` test command in `tests/scripted/model.ts`): after blocked, another
+  extension's message doesn't re-arm. Passes; with the `event.source !== "extension"` check removed (temporary,
+  reverted) it FAILS (1 new checkpoint request), so it discriminates. Full suites re-run: 13/13 unit, 34/34
+  scripted, 7/7 TUI, passed.
+- Live check (Haiku 4.5 low, Orca panes, `--no-extensions -e ./index.ts` + Lull + the three Orca extensions,
+  `/segue on`, disposable repos under `/tmp/pi-segue-live/`), 2026-12-16: **passed**.
+  - (a) final reply over the threshold (threshold 9k; a no-tools summary of ~28 KB pasted docs ended the turn at
+    11.6k): no checkpoint request, status stayed `↻ 9k`. **Passed.**
+  - (b) tool task in the same session ("work through TASKS.md"): request right after the first tool turn (`read`,
+    11.6k), checkpoint after 4 more tool calls, rotated; the chain rotated twice more (tight 9k threshold), M1
+    committed. **Passed.**
+  - (c) approval gate before M4 (threshold 30k, `PROGRESS.md` required): agent stopped after M3 and asked (17.9k);
+    `/segue now` → `blocked` (first attempt rejected: PROGRESS.md not modified; fixed on retry), no rotation,
+    `↻ paused`. "Approved. Continue with M4 to M8." → status `↻ 30k` at once, M4 done, rotated at 33k, the new
+    session finished M5–M8 (69/69 tests, clean tree). **Passed.**
+- Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
@@ -120,6 +178,8 @@ Live runs (all in Orca panes, closed afterwards):
 | 3 | Haiku 4.5 low | PROGRESS.md, personal prompts, approval gate | 17k | 0 (`blocked`) | approval preserved |
 | 4 | Haiku 4.5 low | same as 3 | 16k | **4** | approval carried, M6 never started; ended `complete` (status semantics then clarified) |
 | 5 | Opus 5.5 medium | same as 3 | 30k | 1 (manual, mid-run) | `blocked` with question → approval → rotation → M6 finished in new session |
+| 6 | Haiku 4.5 low | plain | 9k | 3 | final reply over threshold: no request; first tool turn after it: rotated (PR #4) |
+| 7 | Haiku 4.5 low | PROGRESS.md, approval gate | 30k | 1 after approval | `/segue now` → `blocked`, paused; approval re-armed, rotated, all milestones, 69 tests (PR #4) |
 
 Findings fixed during verification: stale `ctx` use inside `withSession`; ambiguous `files` parameter (split into
 `updated` / `references`); `terminate` on complete/blocked cut off the agent's final question; status wording
