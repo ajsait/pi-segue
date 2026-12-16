@@ -49,8 +49,16 @@ class Run:
              "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts", "--model", "segue-test/scripted", "--thinking", "high",
              "--session-dir", self.sessions, *extra],
             cwd=self.project, env=environ, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(f"{self.root}/stderr.log", "w"))
-        threading.Thread(target=self._read, daemon=True).start()
         self.on_event = None
+        threading.Thread(target=self._read, daemon=True).start()
+        # Wait until Pi answers: on a slow start, wait_quiet() could otherwise return before Pi has
+        # processed anything (seen in CI: `manual` found no steps, `capped` no notification).
+        self.send({"id": "ready", "type": "get_state"})
+        end = time.time() + 60
+        while not any(ev.get("type") == "response" and ev.get("id") == "ready" for ev in self.events):
+            if time.time() > end or self.proc.poll() is not None:
+                raise Failure("Pi did not answer get_state")
+            time.sleep(0.05)
 
     def _read(self):
         buf = b""
