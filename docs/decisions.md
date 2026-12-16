@@ -35,9 +35,9 @@ deadlocks or aborts the running turn; replacing a session mid-tool would lose wo
    `sendMessage(..., { triggerTurn: true })` **without awaiting the run**, inside try/catch.
 
 A turn without tool calls is the run's final reply, so it never starts a checkpoint. Checkpointing there forced an
-unrequested turn, replaced the screen holding the reply, and left limits from the user's last message behind in the old
-conversation (scripted `final-reply`: the new session did steps beyond the user's "steps 1 to 4"). `event.continue`
-can't detect a final reply: it is false unless an extension proposes a continuation.
+unrequested turn and replaced the screen holding the reply; the user's last instructions then survived only if the
+agent wrote them into the note (scripted `final-reply`: the scripted model, which doesn't, went past "steps 1 to 4").
+`event.continue` can't detect a final reply: it is false unless an extension proposes a continuation.
 
 **Consequences.** Never replaces a session during tool execution; uses only documented APIs; each
 rotation command returns promptly (no nesting, old sessions can be garbage-collected). A random token
@@ -86,8 +86,8 @@ first (for example, a single huge tool result), rotation simply happens later in
 - `status: complete` or `blocked` never rotates and pauses automation until the user's next message (typed or
   sent over RPC; not another extension's). Nothing continues a task the agent reported complete; a pending
   approval stays pending. Originally the pause lasted until `/segue on`: after the user answered a `blocked`
-  question, the continued work never rotated (live run 5 needed `/segue now`; scripted `blocked-resume` ran
-  to 2.5× the threshold). Re-arming only watches the threshold again; it starts no work.
+  question, the continued work never rotated (live run 5 needed `/segue now`; scripted `blocked-resume` reached
+  58k against a 20k threshold). Re-arming only watches the threshold again; it starts no work.
 - Escape (aborted run) or a failed run (provider error) during checkpointing cancels the rotation and pauses;
   `/segue now` retries. Without this a failed checkpoint turn left pi-segue waiting forever.
 - User input that arrives while a rotation is pending is never dropped and never lands in a turn whose tools

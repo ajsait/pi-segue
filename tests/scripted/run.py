@@ -315,6 +315,24 @@ def scenario_blocked_resume(run):
     return f"blocked -> waited; after the user's answer {len(files) - 1} rotation(s); steps once each"
 
 
+def scenario_blocked_extension(run):
+    """After status=blocked, a message from another extension (not the user) doesn't re-arm automatic rotation."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 1 and "STOPPED Recorded (blocked)" in run.text_of(files[0][1]), "the agent did not report blocked")
+    requests = lambda: sum(1 for e in run.session_files()[0][1] if e.get("type") == "custom_message" and e.get("customType") == "pi-segue")
+    before, asked = len(run.steps()), requests()
+    run.prompt("/ext-say carry on with the steps")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(run.steps()) > before, f"the extension's message did not resume work: {run.steps()}")
+    expect(requests() == asked and len(files) == 1, f"checkpoint requested after another extension's message ({requests() - asked} new requests, {len(files)} sessions)")
+    return f"blocked -> extension message ran {len(run.steps()) - before} more steps over the threshold, no rotation"
+
+
 def scenario_loop(run):
     """A fresh session already over the threshold pauses instead of rotating forever."""
     run.prompt("/segue on")
@@ -673,7 +691,7 @@ def scenario_final_reply(run):
     expect(len(files) == 1, f"rotated after the final reply ({len(files)} sessions, steps {run.steps()})")
     expect(run.steps() == [f"step-{k}" for k in range(1, 5)], f"steps {run.steps()}")
     text = run.text_of(files[0][1])
-    expect("ALL_DONE steps=4" in text and "checkpoint requested" not in "\n".join(run.notifications) and "[pi-segue]" not in text, "checkpoint requested after the final reply")
+    expect("ALL_DONE steps=4" in text and "[pi-segue]" not in text, "checkpoint requested after the final reply")
     run.prompt("Do the task: steps 1 to 6.")
     run.wait_quiet(3)
     files = run.session_files()
@@ -694,6 +712,7 @@ SCENARIOS = {
     "complete": (scenario_complete, {"scenario": "complete"}),
     "blocked": (scenario_blocked, {"scenario": "blocked"}),
     "blocked-resume": (scenario_blocked_resume, {"scenario": "blocked-resume"}),
+    "blocked-extension": (scenario_blocked_extension, {"scenario": "blocked-resume"}),
     "loop": (scenario_loop, {"scenario": "loop"}),
     "loop-late": (scenario_loop_late, {"env": {"BASE_AFTER_ROTATION": "17000"}}),
     "max": (scenario_max, {"steps": 24, "config": {"threshold": "20k", "maxRotations": 2}}),

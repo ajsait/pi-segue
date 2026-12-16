@@ -80,9 +80,10 @@ asked to checkpoint, and the conversation continues in a new session. `/segue` s
 | `/segue now` | Checkpoint and rotate now. Works even when automatic rotation is off. |
 | `/segue threshold 500k` | Change the threshold for this chain (`500k`, `1.2m`, `60%`, `400000`). |
 
-Escape during the checkpoint turn cancels that rotation. The footer shows `↻ 500k` (dim, like the rest of the footer) while enabled,
-`↻ checkpointing` / `↻ rotating` in normal text while a rotation is under way, and `↻ paused`: in the warning
-colour if rotation stopped unexpectedly (loop guard, `maxRotations`, failed checkpoint), dim after `complete`/`blocked`.
+Escape during the checkpoint turn cancels that rotation. The footer shows `↻ 500k` (dim, like the rest of
+the footer) while enabled, `↻ checkpointing` / `↻ rotating` in normal text while a rotation is under way, and
+`↻ paused`: in the warning colour if rotation stopped unexpectedly (loop guard, `maxRotations`, failed
+checkpoint), dim after `complete`/`blocked`.
 
 ## Configuration
 
@@ -137,8 +138,8 @@ updated, and the new conversation is pointed at it. No second source of truth.
 
 ## How it works
 
-1. After each completed turn that called tools, if enabled and `ctx.getContextUsage().tokens` ≥ threshold, pi-segue appends a
-   checkpoint request to the conversation and lets the run continue (Pi's turn boundary API).
+1. After each completed turn that called tools, if enabled and `ctx.getContextUsage().tokens` ≥ threshold,
+   pi-segue appends a checkpoint request to the conversation and lets the run continue (Pi's turn boundary API).
 2. The agent finishes its current step, updates any project checkpoint and calls `segue_checkpoint`
    (`status`, `note`, `updated`, `references`). The tool exists only while a checkpoint is requested.
 3. pi-segue validates the checkpoint and writes `<session file>.segue.md` (mode 0600) next to the session.
@@ -202,7 +203,8 @@ changes Pi settings, models or compaction.
   note length, recorded git facts) but cannot judge its content; the recovery prompt asks the new
   conversation to verify the project state against it.
 - Rotation happens between turns, and only while the agent is working (a turn with tool calls). A final
-  reply never triggers a checkpoint: the check runs again in the next run. A single turn that overflows the window still falls back to Pi's compaction.
+  reply never triggers a checkpoint: the check runs again in the next run. A single turn that overflows the
+  window still falls back to Pi's compaction.
 - The context size is Pi's estimate (last reported usage plus an estimate for newer messages).
 - Tested with Pi 1.10.0 on macOS; it uses only documented extension APIs.
 
@@ -211,7 +213,7 @@ changes Pi settings, models or compaction.
 ```sh
 npm install                       # dev types only
 npm run check && npm test         # typecheck + unit tests
-python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (33 scenarios, ~40 s)
+python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (34 scenarios, ~40 s)
 tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/without Lull and Orca extensions, typing during rotations, status colours
 tests/live/make-task.sh DIR       # disposable project with a real multi-milestone task for live runs
 ```

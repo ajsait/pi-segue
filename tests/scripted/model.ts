@@ -138,6 +138,11 @@ export default function (pi: ExtensionAPI): void {
 			pi.sendUserMessage("EXT_NOTE from another extension", { deliverAs: "followUp" });
 		});
 	}
+	// /ext-say <text>: another extension sending a user message (input source "extension").
+	pi.registerCommand("ext-say", {
+		description: "test only",
+		handler: async (args) => pi.sendUserMessage(args),
+	});
 	pi.registerProvider("segue-test", {
 		baseUrl: "http://127.0.0.1/unused",
 		apiKey: "test-only",

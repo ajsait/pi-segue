@@ -121,7 +121,7 @@ class Pi:
                 time.sleep(0.1)
 
 
-def colour_of(pi, needle):
+def style_of(pi, needle):
     """(foreground, faint) of the first character of the last on-screen line containing needle."""
     for y in reversed(range(pi.rows)):
         line = "".join(pi.screen.buffer[y][x].data for x in range(pi.cols))
@@ -197,7 +197,7 @@ def run_paused():
         pi.type("Do the task: steps 1 to 12.")
         pi.wait_for("reached maxRotations", 90, "never paused at maxRotations")
         pi.wait_for("↻ paused", 10, "footer status does not show paused")
-        warning, status = colour_of(pi, "Warning:"), colour_of(pi, "↻ paused")
+        warning, status = style_of(pi, "Warning:"), style_of(pi, "↻ paused")
         if warning == ("default", False):
             raise Failure("the warning notice is unstyled: this test can't tell colours apart")
         if status != warning:
@@ -222,7 +222,7 @@ def run_blocked():
         pi.type("Do the task: steps 1 to 12.")
         pi.wait_for("reported blocked", 60, "the agent never reported blocked")
         pi.wait_for("↻ paused", 10, "footer status does not show paused")
-        dim, status = colour_of(pi, "(main)"), colour_of(pi, "↻ paused")
+        dim, status = style_of(pi, "(main)"), style_of(pi, "↻ paused")
         if status != dim:
             raise Failure(f"paused-after-blocked status colour {status}, expected the footer's dim {dim}")
         return "blocked", True, f"paused-after-blocked status dim ({time.time() - start:.0f}s)"
@@ -268,7 +268,7 @@ def run_variant(name):
         if "↻ 20k" not in screen:
             raise Failure("footer status not visible")
         # Pi draws the footer's path/session line with theme "dim"; the idle status should match it.
-        dim, status = colour_of(pi, "(main)"), colour_of(pi, "↻ 20k")
+        dim, status = style_of(pi, "(main)"), style_of(pi, "↻ 20k")
         if status != dim:
             raise Failure(f"footer status colour {status}, expected the footer's dim {dim}")
         # The footer shows the session name ("<first prompt> · segue N"); only the chat area counts.

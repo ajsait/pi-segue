@@ -134,8 +134,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 			text = "↻ paused";
 			// After complete/blocked the pause is expected; other pauses mean rotation stopped unexpectedly.
 			colour = phase.untilUserInput ? "dim" : "warning";
-		}
-		else if (state.enabled) {
+		} else if (state.enabled) {
 			const t = threshold(ctx);
 			text = t ? `↻ ${formatTokens(t.tokens)}` : "↻ n/a";
 			colour = "dim";

@@ -1,11 +1,11 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.2.0), public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements-2` (PR #4, after 0.2.0), public at github.com/ajsait/pi-segue
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 33 scripted RPC
-scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
+MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 34 scripted RPC
+scenarios, 7 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -19,22 +19,22 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 
 ## Unreleased slice: final reply, blocked/complete re-arm, extension input
 
-Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 33/33 scripted RPC scenarios (two full runs), 7/7 TUI variants. PR #4
-CI (ubuntu, Pi 1.10.0 and latest) green: all 33 scenarios, TUI `plain`, `lull`, `typing`, `paused`, `blocked` (Orca
+Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 34/34 scripted RPC scenarios (after the review follow-ups), 7/7 TUI variants. PR #4
+CI (ubuntu, Pi 1.10.0 and latest) green: all 33 scenarios (before `blocked-extension` was added), TUI `plain`, `lull`, `typing`, `paused`, `blocked` (Orca
 variants skip). First CI run failed: the colour reference `(main)` doesn't exist on runners, where git defaults to `master`.
 The TUI harness now runs `git init -b main`. Each
 slice test-first: the red run is recorded before the fix.
 
 - **Fixed: a run's final reply could start a rotation.** If the turn that crossed the threshold had no tool calls (an
-  answer, a question for the user), pi-segue forced a checkpoint turn and rotated. The reply left the screen, and limits
-  from the user's last message stayed in the old conversation. New scripted `final-reply` (threshold crossed by
-  "ALL_DONE" after "steps 1 to 4"): **red** before the fix (rotated; the new session did steps 5–6 unasked), green
+  answer, a question for the user), pi-segue forced a checkpoint turn and rotated. The reply left the screen, and the user's
+  last instructions survived only if the agent put them in the note. New scripted `final-reply` (threshold crossed by
+  "ALL_DONE" after "steps 1 to 4"): **red** before the fix (rotated; the scripted model, which doesn't carry the user's limit into its note, did steps 5–6), green
   after (no request; the next prompt rotates at its first tool turn; steps once each). Tried `event.continue` first:
   it is false at every turn unless an extension proposes a continuation, so 29/31 scenarios stopped rotating. Now uses
   `event.toolResults.length === 0`. Red/green re-confirmed by stashing the fix (HEAD `index.ts`: FAIL; fixed: PASS).
 - **Fixed: after `blocked`/`complete`, automatic rotation stayed off until `/segue on`.** New scripted
   `blocked-resume`: the agent reports blocked after step 4; the user replies "approved, continue". **Red** before
-  the fix: steps 5–12 all ran in the first conversation, context about 50k against a 20k threshold, no rotation.
+  the fix: steps 5–12 all ran in the first conversation, context peaked at 58k (measured from the session file) against a 20k threshold, no rotation.
   Now the pause is marked `untilUserInput`. The next `input` from the user (interactive/RPC, not another
   extension) re-arms watching. Green: no work before the answer, one rotation after it, steps once each. ADR-0006 updated.
 - **Checked, not a bug: another extension's `sendUserMessage` right after the checkpoint.** New scripted
@@ -113,7 +113,14 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- Not run: a live (real-model) check of the final-reply and blocked-resume fixes.
+- Done (review follow-up for PR #4): review findings fixed (measured 58k figure, no overclaim from the scripted
+  model, header/state, README wrapping, `} else if`, dead assertion in `final-reply`, `colour_of` → `style_of`). New
+  scripted `blocked-extension` (`/ext-say` test command in `tests/scripted/model.ts`): after blocked, another
+  extension's message doesn't re-arm. Passes; with the `event.source !== "extension"` check removed (temporary,
+  reverted) it FAILS (1 new checkpoint request), so it discriminates. Full suites re-run: 13/13 unit, 34/34
+  scripted, 7/7 TUI, passed.
+- Not run: a live (real-model) check of the final-reply and blocked-resume fixes (required by CONTRIBUTING.md for
+  lifecycle changes; the user authorised it, with merge and release).
 - Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
