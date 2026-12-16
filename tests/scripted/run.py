@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi-renew scripted integration tests.
+"""pi-segue scripted integration tests.
 
 Drives the real `pi` on PATH in RPC mode with the extension under test and a scripted local
 model (tests/scripted/model.ts): no network, no credentials, no cost. Each scenario gets a
@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-OUT = tempfile.mkdtemp(prefix="pi-renew-tests-")
+OUT = tempfile.mkdtemp(prefix="pi-segue-tests-")
 
 
 class Failure(Exception):
@@ -30,15 +30,15 @@ class Run:
         for d in (self.agent, self.project):
             os.makedirs(d)
         json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True, **(settings or {})}, open(f"{self.agent}/settings.json", "w"))
-        json.dump(config if config is not None else {"threshold": "20k"}, open(f"{self.agent}/renew.json", "w"))
+        json.dump(config if config is not None else {"threshold": "20k"}, open(f"{self.agent}/segue.json", "w"))
         subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
         open(f"{self.project}/README.md", "w").write("disposable test project\n")
         subprocess.run(["git", "add", "."], cwd=self.project, check=True)
         subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=self.project, check=True)
         if project_config is not None:
             os.makedirs(f"{self.project}/.pi")
-            json.dump(project_config, open(f"{self.project}/.pi/renew.json", "w"))
-        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", RENEW_SCENARIO=scenario, TASK_STEPS=str(steps))
+            json.dump(project_config, open(f"{self.project}/.pi/segue.json", "w"))
+        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", SEGUE_SCENARIO=scenario, TASK_STEPS=str(steps))
         for key in ("PI_CODING_AGENT", "PI_SESSION_FILE", "PI_SESSION_ID"):
             environ.pop(key, None)
         environ.update(env or {})
@@ -46,7 +46,7 @@ class Run:
         self.last_event = time.time()
         self.proc = subprocess.Popen(
             ["pi", "--mode", "rpc", "--approve", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-mcp",
-             "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts", "--model", "renew-test/scripted", "--thinking", "high",
+             "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts", "--model", "segue-test/scripted", "--thinking", "high",
              "--session-dir", self.sessions, *extra],
             cwd=self.project, env=environ, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(f"{self.root}/stderr.log", "w"))
         threading.Thread(target=self._read, daemon=True).start()
@@ -130,13 +130,13 @@ def chain_checks(run, files):
         header = entries[0]
         expect(header.get("parentSession") == files[i - 1][0], f"{os.path.basename(path)} parentSession is {header.get('parentSession')}, expected {files[i - 1][0]}")
         expect(not any(e.get("type") == "message" and e.get("message", {}).get("role") == "user" for e in entries if False), "")
-        carry = [e for e in entries if e.get("type") == "custom" and e.get("customType") == "pi-renew-carry"]
+        carry = [e for e in entries if e.get("type") == "custom" and e.get("customType") == "pi-segue-carry"]
         expect(len(carry) == 1, f"{os.path.basename(path)} has {len(carry)} carry entries")
         # Fresh: no message from the previous conversation is replayed into the new one.
         prev_ids = {e.get("id") for e in files[i - 1][1]}
         expect(not prev_ids & {e.get("id") for e in entries[1:]}, "replacement session reuses entries from its predecessor")
     for path, entries in files[:-1]:
-        states = [e["data"] for e in entries if e.get("type") == "custom" and e.get("customType") == "pi-renew-state"]
+        states = [e["data"] for e in entries if e.get("type") == "custom" and e.get("customType") == "pi-segue-state"]
         expect(states and states[-1].get("rotatedOut") is True, f"{os.path.basename(path)} is not marked rotatedOut")
 
 
@@ -148,7 +148,7 @@ def models_in(entries):
 
 def scenario_auto(run):
     """Threshold-triggered rotation, repeated, until the task completes; no duplicate work."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 24.")
     run.wait_quiet(4, 180)
@@ -159,14 +159,14 @@ def scenario_auto(run):
     final = files[-1][1]
     expect("ALL_DONE" in run.text_of(final), "final session did not report ALL_DONE")
     for path, entries in files[1:]:
-        expect(("renew-test", "scripted") in models_in(entries), f"{os.path.basename(path)} lost the model: {models_in(entries)}")
+        expect(("segue-test", "scripted") in models_in(entries), f"{os.path.basename(path)} lost the model: {models_in(entries)}")
         thinking = [e.get("thinkingLevel") for e in entries if e.get("type") == "thinking_level_change"]
         expect(not thinking or thinking[-1] == "high", f"{os.path.basename(path)} thinking {thinking}")
         names = [e.get("name") for e in entries if e.get("type") == "session_info"]
-        expect(names and " · renew " in names[-1], f"{os.path.basename(path)} session name {names}")
+        expect(names and " · segue " in names[-1], f"{os.path.basename(path)} session name {names}")
         kick = run.text_of([e for e in entries if e.get("type") == "custom_message"])
         expect("<checkpoint" in kick and "DONE_THROUGH=" in kick, "kickoff lacks the checkpoint")
-    docs = glob.glob(f"{run.sessions}/**/*.renew.md", recursive=True)
+    docs = glob.glob(f"{run.sessions}/**/*.segue.md", recursive=True)
     expect(len(docs) == len(files) - 1, f"{len(docs)} checkpoint documents for {len(files) - 1} rotations")
     doc = open(sorted(docs)[0]).read()
     expect("Uncommitted changes" in doc and "steps.log" in doc, "checkpoint document lacks git facts")
@@ -175,11 +175,11 @@ def scenario_auto(run):
 
 
 def scenario_manual(run):
-    """/renew now with automatic rotation off: one rotation, recovery does not redo finished work."""
+    """/segue now with automatic rotation off: one rotation, recovery does not redo finished work."""
     run.prompt("Do the task: steps 1 to 3.")
     run.wait_quiet(2)
     expect(run.steps() == ["step-1", "step-2", "step-3"], f"steps {run.steps()}")
-    run.prompt("/renew now")
+    run.prompt("/segue now")
     run.wait_quiet(3)
     files = run.session_files()
     expect(len(files) == 2, f"expected one rotation, got {len(files) - 1}")
@@ -190,13 +190,13 @@ def scenario_manual(run):
 
 
 def scenario_manual_busy(run):
-    """/renew now while the agent is working is steered in at the next step; no work is lost or repeated."""
+    """/segue now while the agent is working is steered in at the next step; no work is lost or repeated."""
     state = {"sent": False}
 
     def on_event(ev):
         if not state["sent"] and ev.get("type") == "tool_execution_end" and "ok-2" in json.dumps(ev.get("result", "")):
             state["sent"] = True
-            run.prompt("/renew now")
+            run.prompt("/segue now")
 
     run.on_event = on_event
     run.prompt("Do the task: steps 1 to 6.")
@@ -211,7 +211,7 @@ def scenario_manual_busy(run):
 
 def scenario_ignore(run):
     """The agent never checkpoints: two reminders, then the rotation is cancelled safely."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(3)
@@ -225,7 +225,7 @@ def scenario_ignore(run):
 
 def scenario_invalid(run):
     """Checkpoints that fail validation are rejected; after 3 the rotation is cancelled."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(3)
@@ -239,7 +239,7 @@ def scenario_invalid(run):
 
 def scenario_complete(run):
     """status=complete: no rotation, automation paused, nothing resumes."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(3)
@@ -252,7 +252,7 @@ def scenario_complete(run):
 
 def scenario_blocked(run):
     """status=blocked (e.g. pending approval): no rotation, no automatic continuation."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(3)
@@ -265,7 +265,7 @@ def scenario_blocked(run):
 
 def scenario_loop(run):
     """A fresh session already over the threshold pauses instead of rotating forever."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(4)
@@ -277,7 +277,7 @@ def scenario_loop(run):
 
 def scenario_max(run):
     """maxRotations bounds an unattended chain."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(4)
@@ -289,14 +289,14 @@ def scenario_max(run):
 
 
 def scenario_project_file(run):
-    """A project-level checkpoint file requirement (.pi/renew.json) is honoured."""
-    run.prompt("/renew on")
+    """A project-level checkpoint file requirement (.pi/segue.json) is honoured."""
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 6.")
     run.wait_quiet(4)
     files = run.session_files()
     expect(len(files) >= 2, f"no rotation ({run.notifications})")
-    doc = open(sorted(glob.glob(f"{run.sessions}/**/*.renew.md", recursive=True))[0]).read()
+    doc = open(sorted(glob.glob(f"{run.sessions}/**/*.segue.md", recursive=True))[0]).read()
     expect("CHECKPOINT.md" in doc, "checkpoint document does not list the project checkpoint file")
     expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
     return "project checkpoint file required and recorded"
@@ -304,7 +304,7 @@ def scenario_project_file(run):
 
 def scenario_project_missing(run):
     """A required project checkpoint file that is not updated blocks the rotation."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(4)
@@ -315,16 +315,16 @@ def scenario_project_missing(run):
 
 
 def scenario_off(run):
-    """/renew off pauses automation: crossing the threshold does nothing."""
-    run.prompt("/renew on")
+    """/segue off pauses automation: crossing the threshold does nothing."""
+    run.prompt("/segue on")
     run.wait_quiet(1)
-    run.prompt("/renew off")
+    run.prompt("/segue off")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 8.")
     run.wait_quiet(3)
     files = run.session_files()
     expect(len(files) == 1, f"rotated while off ({len(files)} sessions)")
-    expect("[pi-renew]" not in run.text_of(files[0][1]), "a checkpoint was requested while off")
+    expect("[pi-segue]" not in run.text_of(files[0][1]), "a checkpoint was requested while off")
     return "off -> no request"
 
 
@@ -338,7 +338,7 @@ def scenario_abort(run):
             run.send({"type": "abort"})
 
     run.on_event = on_event
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 12.")
     run.wait_quiet(3)
@@ -351,7 +351,7 @@ def scenario_abort(run):
 
 def scenario_resume_old(run):
     """Re-opening a rotated-out session does not resume automation there."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 6.")
     run.wait_quiet(4)
@@ -360,33 +360,33 @@ def scenario_resume_old(run):
     run.send({"type": "switch_session", "sessionPath": files[0][0]})
     run.wait_quiet(1.5)
     run.notifications.clear()
-    run.prompt("/renew status")
+    run.prompt("/segue status")
     run.wait_quiet(1)
-    expect(any(n.startswith("pi-renew: off") for n in run.notifications), f"status after resume: {run.notifications}")
+    expect(any(n.startswith("pi-segue: off") for n in run.notifications), f"status after resume: {run.notifications}")
     return "old session resumes with automation off"
 
 
 def scenario_cancelled(run):
     """Another extension cancels the new session: no rotation, the conversation stays usable, the user is told."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 8.")
     run.wait_quiet(3)
     files = run.session_files()
     expect(len(files) == 1, f"{len(files)} sessions")
     expect(any("cancelled the new session" in n for n in run.notifications), f"notifications {run.notifications}")
-    states = [e["data"] for e in files[0][1] if e.get("type") == "custom" and e.get("customType") == "pi-renew-state"]
+    states = [e["data"] for e in files[0][1] if e.get("type") == "custom" and e.get("customType") == "pi-segue-state"]
     expect(not states[-1].get("rotatedOut"), "session left marked as rotated out")
-    run.prompt("/renew status")
+    run.prompt("/segue status")
     run.wait_quiet(1)
     expect(any("paused" in n for n in run.notifications), "status does not show paused")
     return "cancelled switch -> stays, paused, state restored"
 
 
 def scenario_compaction(run):
-    """Context jumps past Pi's own compaction trigger in one turn: Pi compacts, pi-renew still
+    """Context jumps past Pi's own compaction trigger in one turn: Pi compacts, pi-segue still
     checkpoints and rotates, and the work continues once each."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     run.prompt("Do the task: steps 1 to 16.")
     run.wait_quiet(4)
@@ -399,7 +399,7 @@ def scenario_compaction(run):
 
 def scenario_capped(run):
     """A threshold above the compaction trigger is capped so rotation happens before compaction."""
-    run.prompt("/renew on")
+    run.prompt("/segue on")
     run.wait_quiet(1)
     expect(any("capped" in n for n in run.notifications), f"no cap notice: {run.notifications}")
     run.prompt("Do the task: steps 1 to 16.")
@@ -425,7 +425,7 @@ SCENARIOS = {
     "off": (scenario_off, {"steps": 8}),
     "abort": (scenario_abort, {"env": {}}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
-    "cancelled": (scenario_cancelled, {"steps": 8, "env": {"RENEW_CANCEL_SWITCH": "1"}}),
+    "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),
     "capped": (scenario_capped, {"steps": 16, "config": {"threshold": "95%"}, "env": {"TOKENS_PER_TURN": "6000"}}),
 }

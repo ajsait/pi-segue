@@ -1,8 +1,8 @@
-// Default prompts and the fixed mechanism text pi-renew appends to every prompt.
+// Default prompts and the fixed mechanism text pi-segue appends to every prompt.
 // The configurable part says *what* to capture; the fixed part says *how* to report it,
 // so a custom prompt can never lose the completion mechanism.
 
-export const DEFAULT_CHECKPOINT_PROMPT = `This conversation is close to its context limit. pi-renew will continue the task in a fresh conversation.
+export const DEFAULT_CHECKPOINT_PROMPT = `This conversation is close to its context limit. pi-segue will continue the task in a fresh conversation.
 
 Reach a safe stopping point: finish or cleanly pause the step you are on and don't start anything new. Don't commit, push or do anything destructive just because of the rotation, and don't ask the user for approval just because of it.
 
@@ -16,28 +16,28 @@ Read the project's instructions and any files the checkpoint names, and check th
 
 export function checkpointMechanism(opts: { requiredFiles: string[]; minNoteChars: number }): string {
 	const lines = [
-		"How to finish (required): call the renew_checkpoint tool once, on its own, as your last action, with:",
+		"How to finish (required): call the segue_checkpoint tool once, on its own, as your last action, with:",
 		'- status: "continue" if authorised work remains that you can do without the user; "blocked" if what remains needs the user (an approval, a decision, access) and nothing else safe is left; "complete" only if all requested work is done and nothing awaits the user',
 		`- note: the self-contained handoff described above (at least ${opts.minNoteChars} characters for "continue")`,
-		"- updated: checkpoint or progress files you wrote for this checkpoint, if any (pi-renew checks they were modified after this request)",
+		"- updated: checkpoint or progress files you wrote for this checkpoint, if any (pi-segue checks they were modified after this request)",
 		"- references: other files the next conversation should read first, such as specs, plans or instructions (must exist)",
 	];
 	if (opts.requiredFiles.length) {
 		lines.push(`This project requires these checkpoint files to be updated and listed in updated: ${opts.requiredFiles.join(", ")}`);
 	}
-	lines.push("Don't call any other tool after renew_checkpoint.");
+	lines.push("Don't call any other tool after segue_checkpoint.");
 	return lines.join("\n");
 }
 
 export function buildCheckpointRequest(prompt: string, opts: { requiredFiles: string[]; minNoteChars: number; reason: string }): string {
-	return `[pi-renew] ${opts.reason}\n\n${prompt}\n\n${checkpointMechanism(opts)}`;
+	return `[pi-segue] ${opts.reason}\n\n${prompt}\n\n${checkpointMechanism(opts)}`;
 }
 
 export function buildReminder(opts: { requiredFiles: string[]; minNoteChars: number; attempt: number }): string {
-	return `[pi-renew] The session rotation is still waiting for a checkpoint (reminder ${opts.attempt}). ${checkpointMechanism(opts)}`;
+	return `[pi-segue] The session rotation is still waiting for a checkpoint (reminder ${opts.attempt}). ${checkpointMechanism(opts)}`;
 }
 
 export function buildKickoff(prompt: string, checkpoint: { path?: string; document: string }): string {
 	const where = checkpoint.path ? ` file="${checkpoint.path}"` : "";
-	return `[pi-renew] ${prompt}\n\n<checkpoint${where}>\n${checkpoint.document.trim()}\n</checkpoint>`;
+	return `[pi-segue] ${prompt}\n\n<checkpoint${where}>\n${checkpoint.document.trim()}\n</checkpoint>`;
 }

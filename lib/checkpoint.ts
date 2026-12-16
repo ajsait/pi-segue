@@ -101,7 +101,7 @@ export function renderCheckpointDocument(opts: {
 }): string {
 	const { input, files, facts } = opts;
 	const lines = [
-		`# pi-renew checkpoint`,
+		`# pi-segue checkpoint`,
 		``,
 		`- Created: ${opts.createdAt.toISOString()}`,
 		`- Status: ${input.status}`,
@@ -113,7 +113,7 @@ export function renderCheckpointDocument(opts: {
 	if (facts.branch || facts.head) lines.push(`- Git: ${facts.branch ?? "(detached)"} @ ${facts.head ?? "?"}`);
 	if (facts.changed) {
 		const shown = facts.changed.slice(0, 30);
-		lines.push(`- Uncommitted changes (git status, recorded by pi-renew): ${facts.changed.length === 0 ? "none" : facts.changed.length}`);
+		lines.push(`- Uncommitted changes (git status, recorded by pi-segue): ${facts.changed.length === 0 ? "none" : facts.changed.length}`);
 		for (const entry of shown) lines.push(`  - \`${entry}\``);
 		if (facts.changed.length > shown.length) lines.push(`  - … ${facts.changed.length - shown.length} more`);
 	}
@@ -132,7 +132,7 @@ export function renderCheckpointDocument(opts: {
 /** Path for the checkpoint document: next to the session file, so it shares its location and permissions. */
 export function checkpointPathFor(sessionFile: string | undefined): string | undefined {
 	if (!sessionFile) return undefined;
-	return sessionFile.replace(/\.jsonl$/, "") + ".renew.md";
+	return sessionFile.replace(/\.jsonl$/, "") + ".segue.md";
 }
 
 export function displayPath(path: string, cwd: string): string {

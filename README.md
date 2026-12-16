@@ -1,81 +1,91 @@
-# pi-renew
+# pi-segue
 
 **Automatic session rotation for the [Pi](https://pi.dev) coding agent.** When a long task fills the
-context, pi-renew asks the agent for a checkpoint, checks it, opens a genuinely new Pi conversation in the
+context, pi-segue asks the agent for a checkpoint, checks it, opens a genuinely new Pi conversation in the
 same terminal and hands it the checkpoint, so the work carries on, unattended, as many times as needed.
 
 ```text
  … 40 turns of work …
- ↻ pi-renew: checkpoint requested · Context is 512k tokens (rotation threshold 500k).
+ ↻ pi-segue: checkpoint requested · Context is 512k tokens (rotation threshold 500k).
  ✓ Edited PROGRESS.md
- ✓ Renew checkpoint
+ ✓ Segue checkpoint
 ── new conversation ─────────────────────────────────────────────────────────────
- ↻ pi-renew: continued from checkpoint (rotation 3)
+ ↻ pi-segue: continued from checkpoint (rotation 3)
  Checked git status against the checkpoint; continuing with M6 …
 ```
 
 - **Fresh, not compacted.** Each rotation is a real new session (its own file, linked to the previous one
   as `parentSession`, listed in `/resume`). Nothing from the old transcript is replayed except the checkpoint.
-- **Not dependent on the model remembering.** pi-renew watches the context size itself and asks at a safe
+- **Not dependent on the model remembering.** pi-segue watches the context size itself and asks at a safe
   point: the request arrives between steps, never during a tool call.
 - **Checked, not trusted.** A checkpoint is accepted only if the files the agent says it updated exist and were
   modified after the request, required project checkpoint files are among them, and the handoff note is
-  substantial. pi-renew adds facts it records itself (branch, HEAD, `git status`).
+  substantial. pi-segue adds facts it records itself (branch, HEAD, `git status`).
 - **Stops when it should.** The agent reports `continue`, `complete` or `blocked`; only `continue` rotates.
   Rotations are capped per chain, a loop guard catches checkpoints that are too large, and Escape cancels.
 - **Keeps your setup.** Same process, working directory, worktree and uncommitted changes; the model, thinking
   level and active tools are restored in the new session; skills, extensions and permissions load as usual.
-- **Opt-in and per conversation.** Off until you run `/renew on`. Small (one file plus helpers), no dependencies.
+- **Opt-in and per conversation.** Off until you run `/segue on`. Small (one file plus helpers), no dependencies.
 
 Built for Pi running in [Orca](https://orca.dev) terminal panes and tested there; it works the same in any
 terminal and in Pi's RPC mode.
 
 ## Install
 
-**Requirements:** Pi 1.10.0 (the tested version).
+**Requirements:** Pi 1.10.0 (the tested version; see [Limitations](#limitations)).
 
 ```sh
-pi install git:github.com/ajsait/pi-renew      # placeholder: not published yet
+pi install git:github.com/ajsait/pi-segue
 ```
 
-Until it is published, use a local clone:
+Then restart Pi or run `/reload`. pi-segue starts off in every conversation until you run `/segue on`.
+
+**Other ways to install:**
 
 ```sh
-git clone <this repository> ~/Developer/pi-renew
-pi install ~/Developer/pi-renew          # all projects, or:
-pi install -l ~/Developer/pi-renew       # this project only (.pi/settings.json)
-pi -e ~/Developer/pi-renew/index.ts      # one run, nothing installed
+# Pin a release instead of following main
+pi install git:github.com/ajsait/pi-segue@v0.1.0
+
+# Try it for one session without installing
+pi -e git:github.com/ajsait/pi-segue
+
+# Install for the current project only (written to .pi/settings.json)
+pi install -l git:github.com/ajsait/pi-segue
+
+# From a local clone, for example to hack on it
+git clone https://github.com/ajsait/pi-segue.git
+pi install ./pi-segue
 ```
 
-Restart Pi (or `/reload`) after installing.
+**Update:** `pi update --extensions`, then `/reload`.
 
 ## Quick start
 
 ```text
-/renew on
+/segue on
 Work through TASKS.md until every milestone is done.
 ```
 
 That's it. When the context reaches the threshold (70% of the model's window by default), the agent is
-asked to checkpoint, and the conversation continues in a new session. `/renew` shows what it is doing.
+asked to checkpoint, and the conversation continues in a new session. `/segue` shows what it is doing.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `/renew` or `/renew status` | On/off, threshold, current context, rotations so far, last checkpoint, config files used. |
-| `/renew on` | Enable automatic rotation for this conversation and the conversations it rotates into. |
-| `/renew off` | Pause it (cancels a pending checkpoint request). |
-| `/renew now` | Checkpoint and rotate now. Works even when automatic rotation is off. |
-| `/renew threshold 500k` | Change the threshold for this chain (`500k`, `1.2m`, `60%`, `400000`). |
+| `/segue` or `/segue status` | On/off, threshold, current context, rotations so far, last checkpoint, config files used. |
+| `/segue on` | Enable automatic rotation for this conversation and the conversations it rotates into. |
+| `/segue off` | Pause it (cancels a pending checkpoint request). |
+| `/segue now` | Checkpoint and rotate now. Works even when automatic rotation is off. |
+| `/segue threshold 500k` | Change the threshold for this chain (`500k`, `1.2m`, `60%`, `400000`). |
 
 Escape during the checkpoint turn cancels that rotation. The footer shows `↻ 500k` while enabled, and
 `↻ checkpointing` / `↻ rotating` / `↻ paused` when relevant.
 
 ## Configuration
 
-JSON, all keys optional. Global: `~/.pi/agent/renew.json` (Pi's agent directory, `PI_CODING_AGENT_DIR` respected).
-Project: `.pi/renew.json`, read only when the project is trusted; it overrides global values key by key.
+JSON, all keys optional. Global: `~/.pi/agent/segue.json` (Pi's agent directory, `PI_CODING_AGENT_DIR` respected).
+Project: `.pi/segue.json`, read only when the project is trusted; it overrides global values key by key.
 
 ```json
 {
@@ -93,10 +103,10 @@ Project: `.pi/renew.json`, read only when the project is trusted; it overrides g
 |---|---|---|
 | `threshold` | `"70%"` | When to rotate: a percentage of the model's context window or an absolute token count. Always capped at `contextWindow − compaction.reserveTokens − headroom`, so it fires before Pi's own compaction on any model. |
 | `headroom` | `32000` | Tokens kept free for the checkpoint turn below the compaction trigger. |
-| `maxRotations` | `20` | Automatic rotations per chain; after that pi-renew pauses and native compaction takes over. |
+| `maxRotations` | `20` | Automatic rotations per chain; after that pi-segue pauses and native compaction takes over. |
 | `checkpointFiles` | `[]` | Project checkpoint files (relative to the project root) that must be updated before a checkpoint is accepted. Use this when the project already keeps its own progress file. |
 | `minNoteChars` | `200` | Minimum handoff-note length for `continue`. |
-| `checkpointPrompt` / `…File` | built in | What the agent should capture. pi-renew always appends the mechanical part (how to call `renew_checkpoint`), so a custom prompt can't lose it. Files are relative to the config file. |
+| `checkpointPrompt` / `…File` | built in | What the agent should capture. pi-segue always appends the mechanical part (how to call `segue_checkpoint`), so a custom prompt can't lose it. Files are relative to the config file. |
 | `recoveryPrompt` / `…File` | built in | What the new conversation is told; the checkpoint is appended. |
 
 ### Example: large-window personal setup
@@ -104,8 +114,8 @@ Project: `.pi/renew.json`, read only when the project is trusted; it overrides g
 ```json
 {
   "threshold": "500k",
-  "checkpointPromptFile": "renew-checkpoint.md",
-  "recoveryPromptFile": "renew-recovery.md"
+  "checkpointPromptFile": "segue-checkpoint.md",
+  "recoveryPromptFile": "segue-recovery.md"
 }
 ```
 
@@ -114,24 +124,24 @@ default compaction reserve). `examples/` contains a full personal checkpoint and
 
 ### Example: a project with its own checkpoint
 
-`AGENTS.md` says progress lives in `PROGRESS.md`; `.pi/renew.json`:
+`AGENTS.md` says progress lives in `PROGRESS.md`; `.pi/segue.json`:
 
 ```json
 { "checkpointFiles": ["PROGRESS.md"] }
 ```
 
-The agent updates `PROGRESS.md` and lists it; pi-renew refuses the checkpoint until it has really been
+The agent updates `PROGRESS.md` and lists it; pi-segue refuses the checkpoint until it has really been
 updated, and the new conversation is pointed at it. No second source of truth.
 
 ## How it works
 
-1. After each completed turn, if enabled and `ctx.getContextUsage().tokens` ≥ threshold, pi-renew appends a
+1. After each completed turn, if enabled and `ctx.getContextUsage().tokens` ≥ threshold, pi-segue appends a
    checkpoint request to the conversation and lets the run continue (Pi's turn boundary API).
-2. The agent finishes its current step, updates any project checkpoint and calls `renew_checkpoint`
+2. The agent finishes its current step, updates any project checkpoint and calls `segue_checkpoint`
    (`status`, `note`, `updated`, `references`). The tool exists only while a checkpoint is requested.
-3. pi-renew validates the checkpoint and writes `<session file>.renew.md` (mode 0600) next to the session.
+3. pi-segue validates the checkpoint and writes `<session file>.segue.md` (mode 0600) next to the session.
    After that, other tool calls are blocked until the rotation, so the project can't drift from the checkpoint.
-4. When the run has fully settled, pi-renew runs its own `/renew` command, which calls Pi's `newSession`:
+4. When the run has fully settled, pi-segue runs its own `/segue` command, which calls Pi's `newSession`:
    the old session ends normally, a new one starts with the chain state, model, thinking level and tools, and
    the recovery prompt plus the checkpoint is submitted as its first message.
 
@@ -145,39 +155,39 @@ replaced without a valid checkpoint. Design records: `docs/decisions.md`; resear
   `/new`; the pane, tab and title stay the same and Orca's resume record follows the newest session.
 - The pane briefly shows **done** between the checkpoint turn and the new conversation (Orca's status
   extension reports the completed checkpoint turn). Expect a "done" blip per rotation.
-- The session name becomes `<original prompt> · renew N`, which Orca shows in the pane title.
+- The session name becomes `<original prompt> · segue N`, which Orca shows in the pane title.
 - Orca's status, prefill and title extensions were loaded in every TUI test.
 
 ## Lull
 
-Compatible. pi-renew's messages render as one dim line (`↻ pi-renew: …`); expand with Ctrl+O. Tested with
+Compatible. pi-segue's messages render as one dim line (`↻ pi-segue: …`); expand with Ctrl+O. Tested with
 Lull on and without it.
 
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
-| Never rotates | `/renew` shows `off` (run `/renew on`), or the threshold is above the current context. `threshold: unavailable` means the model's window is too small for headroom + compaction reserve; lower `headroom`. |
-| "rotation cancelled because the run was interrupted" | You pressed Escape during the checkpoint turn. `/renew now` retries. |
-| "the agent stopped without a valid checkpoint" / "checkpoint rejected 3 times" | The model didn't complete the checkpoint. The reasons are in the conversation. `/renew now` retries; consider a stronger model or a simpler prompt. |
+| Never rotates | `/segue` shows `off` (run `/segue on`), or the threshold is above the current context. `threshold: unavailable` means the model's window is too small for headroom + compaction reserve; lower `headroom`. |
+| "rotation cancelled because the run was interrupted" | You pressed Escape during the checkpoint turn. `/segue now` retries. |
+| "the agent stopped without a valid checkpoint" / "checkpoint rejected 3 times" | The model didn't complete the checkpoint. The reasons are in the conversation. `/segue now` retries; consider a stronger model or a simpler prompt. |
 | "context is already … right after a rotation" | The new conversation started above the threshold (very large checkpoint or project instructions). Raise the threshold or shorten them. |
-| "reached maxRotations" | Safety cap. Raise `maxRotations` or `/renew on` again later. |
+| "reached maxRotations" | Safety cap. Raise `maxRotations` or `/segue on` again later. |
 | Config warning on startup | The message names the file and key; invalid keys fall back to defaults. |
 
-Old conversations: `/resume` (each renewed session is named `… · renew N` and records `parentSession`).
-Checkpoints: `<session dir>/<session>.renew.md`; `/renew status` shows the latest.
+Old conversations: `/resume` (each new session is named `… · segue N` and records `parentSession`).
+Checkpoints: `<session dir>/<session>.segue.md`; `/segue status` shows the latest.
 
 ## Rollback
 
-`/renew off` stops it for the current conversation. To remove it: `pi remove <source you installed>` (or
-delete it from `packages`/`extensions` in `settings.json`), then restart Pi. Optionally delete
-`~/.pi/agent/renew.json`, `.pi/renew.json` and the `*.renew.md` files next to your sessions. pi-renew never
+`/segue off` stops it for the current conversation. To remove it: `pi remove git:github.com/ajsait/pi-segue` (or
+the source you installed), then restart Pi. Optionally delete
+`~/.pi/agent/segue.json`, `.pi/segue.json` and the `*.segue.md` files next to your sessions. pi-segue never
 changes Pi settings, models or compaction.
 
 ## Limitations
 
 - Needs a persistent, interactive or RPC session. Print mode (`pi -p`) is not a target.
-- The checkpoint's quality is the model's work. pi-renew checks it mechanically (fresh files, required files,
+- The checkpoint's quality is the model's work. pi-segue checks it mechanically (fresh files, required files,
   note length, recorded git facts) but cannot judge its content; the recovery prompt asks the new
   conversation to verify the project state against it.
 - Rotation happens between turns. A single turn that overflows the window still falls back to Pi's compaction.
@@ -194,7 +204,8 @@ tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/witho
 tests/live/make-task.sh DIR       # disposable project with a real multi-milestone task for live runs
 ```
 
-Scripted tests need no network or credentials. Live runs use a real model and cost money.
+Scripted tests need no network or credentials and run in CI on every pull request. Live runs use a real
+model and cost money. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

@@ -61,7 +61,7 @@ the new session answered `RECOVERED`; `parentSession` recorded. The highest-risk
 
 | Requirement | viniciusps2/pi-renew | pi-agent-handoff + pi-auto | This project |
 |---|---|---|---|
-| Opt-in per conversation, `/renew on/off/now/status` | Global config + per-session off | Env/config | Yes |
+| Opt-in per conversation, `/segue on/off/now/status` | Global config + per-session off | Env/config | Yes |
 | Absolute token threshold (500k) | Removed on purpose (fraction only) | % only | Tokens, %, capped below compaction |
 | Rotation not dependent on model remembering | Repeating reminder | Reminder | Boundary injection + bounded reminders + fail-safe |
 | Checkpoint validated mechanically | Non-empty file | Size bounds | Files must exist and be modified after the request; required project files; note length |
@@ -80,14 +80,14 @@ conflict with the author's stated decisions. A small new extension is the simple
 
 Pi's own compaction starts at `window - 16384` by default (≈92% of 200k). The surveyed tools use
 70–85% (`pi-auto-handoff` 70%, codeslinger/ttiimmaahh 80%, viniciusps2 85%, protokol11
-`min(70%, 150k)`); pi-auto uses 35% for quality reasons. pi-renew defaults to **70%**, always capped at
+`min(70%, 150k)`); pi-auto uses 35% for quality reasons. pi-segue defaults to **70%**, always capped at
 `window - compaction.reserveTokens - headroom(32k)` so the checkpoint turn fits before native compaction.
 Personal configuration `"threshold": "500k"` gives 500k on 1M-window models and is automatically capped
 on smaller models (e.g. 151.6k on a 200k model with the default reserve).
 
 ## Naming
 
-`pi-renew` is free on npm, but GitHub already has `viniciusps2/pi-renew`, an MIT Pi extension with the same
-purpose and name (not on npm). Publishing under the same name would confuse users and search. **Decision
-needed before publishing**: keep `pi-renew` (npm is free) or pick another name. This repo keeps the
-provisional name until then.
+Developed as `pi-renew` (provisional). GitHub already has `viniciusps2/pi-renew`, an MIT Pi extension with
+the same purpose and name, so the public name is **`pi-segue`** (decided 2026-12-16): free on npm and GitHub at
+the time of checking, describes the experience (the work flows into the next conversation without a break),
+and pairs with `pi-lull`. Commands are `/segue …`, the tool is `segue_checkpoint`, config is `segue.json`.

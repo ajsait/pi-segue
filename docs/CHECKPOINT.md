@@ -8,17 +8,16 @@ MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and com
 scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
-## Open decisions for the human
+## Decisions
 
-1. **Public name.** `pi-renew` is free on npm but `viniciusps2/pi-renew` (MIT, same purpose, GitHub only)
-   exists. Keep the name or choose another before publishing.
-2. **Publishing.** Not done (needs approval): GitHub repo, tag, optional npm. README install line is a placeholder.
-3. **Enabling it for daily use.** Not installed globally. To use: `pi install ~/Developer/pi-renew` and
-   copy `examples/personal-renew.json` (plus the two prompt files) to `~/.pi/agent/renew.json`.
+- Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
+- Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
+  required CI check, linear history, no force pushes). Not published to npm.
+- Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
+  `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
 ## Next steps (if continuing)
 
-- CI like Lull's (run `tests/scripted/run.py` and `tui.sh` on the tested and latest Pi).
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
 ## Acceptance evidence
@@ -26,19 +25,19 @@ scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research 
 Legend: **PASS** = demonstrated with a real Pi process; **PARTIAL** = demonstrated with limits noted;
 **NOT RUN** = not executed. Scripted = real Pi 1.10.0 + scripted local model (`tests/scripted/run.py`,
 RPC mode; `tui.sh`, interactive TUI in a pseudo-terminal). Live = real model in an Orca terminal pane with
-the user's real Pi setup (Lull, Orca extensions, global skills), disposable repos under `/tmp/pi-renew-live/`.
+the user's real Pi setup (Lull, Orca extensions, global skills), disposable repos under `/tmp/pi-segue-live/`.
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
-| 1 | Manual safe rotation | PASS | scripted `manual` (idle), `manual-busy` (steered mid-run); live run 5: `/renew now` while Opus worked → rotation after its current step |
+| 1 | Manual safe rotation | PASS | scripted `manual` (idle), `manual-busy` (steered mid-run); live run 5: `/segue now` while Opus worked → rotation after its current step |
 | 2 | Automatic threshold rotation | PASS | scripted `auto`; TUI ×4; live runs 1, 2, 4 |
 | 3 | Checkpoint creation and validation | PASS | scripted `invalid`, `project-missing`, `ignore`; live run 2: Haiku's first checkpoint rejected (listed unmodified files), corrected on retry |
 | 4 | Genuinely fresh session | PASS | new session file with `parentSession`, no shared entry ids (`chain_checks`), TUI screen replaced, live context drops (22.8k → 8.7k, 26k → 14.8k) |
-| 5 | Automatic recovery prompt | PASS | kickoff custom message in every renewed session (scripted, TUI, live) |
+| 5 | Automatic recovery prompt | PASS | kickoff custom message in every new session (scripted, TUI, live) |
 | 6 | Correct continuation | PASS | scripted: every step exactly once across 4 rotations; live: milestones continued in order, 88/88 and 50/50 and 24/24 tests green, commits M1–M8 |
 | 7 | ≥3 consecutive automatic rotations | PASS | scripted 4, TUI 4 (each variant), **live run 4: 4 rotations (Haiku, Orca)** |
 | 8 | Uncommitted changes preserved | PASS | live checkpoints record `git status` (e.g. ` M src/textkit.js`); run 5: M6 uncommitted at rotation, committed by the new session |
-| 9 | Effective configuration preserved | PASS | live: settings default is Opus, renewed sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
+| 9 | Effective configuration preserved | PASS | live: settings default is Opus, new sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
 | 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
 | 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing` |
 | 12 | Failed recovery handling | PARTIAL | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop` (fresh session unusable → paused). Kickoff-send failure path is coded (notify, never throws) but not forced in a test |
@@ -51,7 +50,7 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 19 | Lull and Orca compatibility | PASS | TUI `lull`, `orca`, `orca+lull`; live runs with Lull + Orca's status/prefill/title extensions; Orca's agent record follows the newest session |
 | 20 | Without Lull/Orca | PASS | TUI `plain`; all RPC scenarios run with `--no-extensions` |
 | 21 | Ordinary project | PASS | live run 2 (no checkpoint mechanism); scripted default |
-| 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/renew.json`); scripted `project-file` |
+| 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/segue.json`); scripted `project-file` |
 | 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 17 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
 | 24 | Real task across sessions | PASS | textkit (8 milestones, tests, commits) in live runs 1–5 |
 | 25 | Comparison | PASS | docs/research.md; `viniciusps2/pi-renew` explicit path run on Pi 1.10.0 |

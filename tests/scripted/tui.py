@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi-renew TUI tests: the real interactive `pi` in a pseudo-terminal, rendered with pyte,
+"""pi-segue TUI tests: the real interactive `pi` in a pseudo-terminal, rendered with pyte,
 scripted local model (no network). Proves rotation in TUI mode (what Orca panes run), with
 and without companion extensions.
 
@@ -15,7 +15,7 @@ import pyte
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-OUT = tempfile.mkdtemp(prefix="pi-renew-tui-")
+OUT = tempfile.mkdtemp(prefix="pi-segue-tui-")
 LULL = os.path.expanduser(os.environ.get("PI_LULL_DIR", "~/.pi/agent/git/github.com/ajsait/pi-lull"))
 ORCA_EXT = os.path.expanduser(os.environ.get("ORCA_EXT_DIR", "~/.pi/agent/extensions"))
 
@@ -31,7 +31,7 @@ class Pi:
         os.makedirs(f"{self.agent}/extensions")
         os.makedirs(self.project)
         json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True}, open(f"{self.agent}/settings.json", "w"))
-        json.dump({"threshold": "20k"}, open(f"{self.agent}/renew.json", "w"))
+        json.dump({"threshold": "20k"}, open(f"{self.agent}/segue.json", "w"))
         if "lull" in companions:
             shutil.copytree(LULL, f"{self.agent}/extensions/lull", ignore=shutil.ignore_patterns("tests", ".git", "node_modules", "*.md"))
             open(f"{self.agent}/lull", "w").write("on\n")
@@ -44,7 +44,7 @@ class Pi:
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ORCA_", "PI_SESSION", "PI_CODING_AGENT"))}
-        env.update(PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", TERM="xterm-256color", RENEW_SCENARIO="task", TASK_STEPS=str(steps))
+        env.update(PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", TERM="xterm-256color", SEGUE_SCENARIO="task", TASK_STEPS=str(steps))
         if "orca" in companions:
             # Orca's extensions only activate inside an Orca pane; give them a pane identity with
             # no reachable hook endpoint so they run their normal code paths without reporting anywhere.
@@ -54,7 +54,7 @@ class Pi:
             os.chdir(self.project)
             os.execvpe("pi", ["pi", "--approve", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-mcp",
                               "--session-dir", self.sessions, "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts",
-                              "--model", "renew-test/scripted", "--thinking", "high"], env)
+                              "--model", "segue-test/scripted", "--thinking", "high"], env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         t0 = time.time()
         self.wait_for("(auto)", 60, "Pi did not start")
@@ -112,12 +112,16 @@ class Pi:
 
 def run_variant(name):
     companions = {"plain": (), "lull": ("lull",), "orca": ("orca",), "orca+lull": ("orca", "lull")}[name]
+    if "lull" in companions and not os.path.isfile(f"{LULL}/index.ts"):
+        return name, None, f"pi-lull not found at {LULL} (set PI_LULL_DIR)"
+    if "orca" in companions and not glob.glob(f"{ORCA_EXT}/orca-*.ts"):
+        return name, None, f"Orca's Pi extensions not found in {ORCA_EXT} (set ORCA_EXT_DIR)"
     pi = None
     start = time.time()
     try:
         pi = Pi(name, companions)
-        pi.type("/renew on")
-        pi.wait_for("pi-renew on", 10)
+        pi.type("/segue on")
+        pi.wait_for("pi-segue on", 10)
         pi.type("Do the task: steps 1 to 24.")
         pi.wait_for("ALL_DONE", 90, "task did not finish")
         pi.pump(1)
@@ -130,7 +134,7 @@ def run_variant(name):
         if steps != [f"step-{k}" for k in range(1, 25)]:
             raise Failure(f"steps {steps}")
         screen = pi.text()
-        if "↻ pi-renew: continued from checkpoint" not in screen:
+        if "↻ pi-segue: continued from checkpoint" not in screen:
             raise Failure("kickoff line not rendered")
         if "↻ 20k" not in screen:
             raise Failure("footer status not visible")
@@ -151,8 +155,8 @@ def main():
         results = list(pool.map(run_variant, names))
     failed = 0
     for name, ok, detail in results:
-        failed += not ok
-        print(f"{'PASS' if ok else 'FAIL'}  {name:10} {detail}")
+        failed += ok is False
+        print(f"{'SKIP' if ok is None else 'PASS' if ok else 'FAIL'}  {name:10} {detail}")
     if failed or os.environ.get("KEEP"):
         print(f"screens: {OUT}")
     else:

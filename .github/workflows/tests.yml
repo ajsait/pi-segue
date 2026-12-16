@@ -1,0 +1,66 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1" # weekly, to catch new Pi releases that break pi-segue
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (Pi ${{ matrix.pi }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1.10.0 is the tested version and a required check; latest is an early warning.
+        pi: ["1.10.0", "latest"]
+    continue-on-error: ${{ matrix.pi == 'latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dev dependencies (types only)
+        run: npm ci
+      - name: Typecheck
+        run: npm run check
+      - name: Unit tests
+        run: npm test
+      - name: Install Pi ${{ matrix.pi }}
+        run: npm install --global "@earendil-works/pi-coding-agent@${{ matrix.pi }}"
+      - name: Fetch pi-lull for the compatibility scenario
+        run: git clone --depth 1 https://github.com/ajsait/pi-lull.git "$RUNNER_TEMP/pi-lull"
+      - name: Configure git for test projects
+        run: |
+          git config --global user.email ci@example.invalid
+          git config --global user.name "pi-segue CI"
+      - name: Scripted rotation scenarios (real Pi, scripted model, RPC)
+        run: |
+          export TMPDIR="$RUNNER_TEMP/artifacts"
+          mkdir -p "$TMPDIR"
+          python3 tests/scripted/run.py
+      - name: TUI rotation scenarios (real Pi in a pseudo-terminal)
+        env:
+          PI_LULL_DIR: ${{ runner.temp }}/pi-lull
+        run: |
+          export TMPDIR="$RUNNER_TEMP/artifacts"
+          mkdir -p "$TMPDIR"
+          tests/scripted/tui.sh
+      - name: Upload scenario directories
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenarios-pi-${{ matrix.pi }}
+          path: ${{ runner.temp }}/artifacts
+          if-no-files-found: ignore

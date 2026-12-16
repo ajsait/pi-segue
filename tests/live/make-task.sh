@@ -4,19 +4,19 @@
 #
 #   tests/live/make-task.sh <dir> [plain|checkpoint]
 #
-# plain       no project checkpoint mechanism (pi-renew's default handoff only)
-# checkpoint  AGENTS.md names PROGRESS.md as the project's checkpoint and .pi/renew.json
-#             requires it, so pi-renew must reuse it instead of creating a competing record
+# plain       no project checkpoint mechanism (pi-segue's default handoff only)
+# checkpoint  AGENTS.md names PROGRESS.md as the project's checkpoint and .pi/segue.json
+#             requires it, so pi-segue must reuse it instead of creating a competing record
 set -eu
 dir=$1
 mode=${2:-plain}
-threshold=${RENEW_THRESHOLD:-25k}
+threshold=${SEGUE_THRESHOLD:-25k}
 rm -rf "$dir"
 mkdir -p "$dir/src" "$dir/test" "$dir/.pi"
 cd "$dir"
 git init -q
 git config user.email test@example.invalid
-git config user.name "pi-renew live test"
+git config user.name "pi-segue live test"
 
 cat > package.json <<'EOF'
 { "name": "textkit", "version": "0.0.0", "type": "module", "scripts": { "test": "node --test test/" } }
@@ -57,7 +57,7 @@ EOF
 
 Not started.
 EOF
-  printf '{ "threshold": "%s", "checkpointFiles": ["PROGRESS.md"] }\n' "$threshold" > .pi/renew.json
+  printf '{ "threshold": "%s", "checkpointFiles": ["PROGRESS.md"] }\n' "$threshold" > .pi/segue.json
 else
   cat > AGENTS.md <<'EOF'
 # Project instructions
@@ -65,7 +65,7 @@ else
 The work plan is `TASKS.md`. Work through it autonomously, milestone by milestone, without asking
 for confirmation between milestones. Make routine decisions yourself. Commit after each verified milestone.
 EOF
-  printf '{ "threshold": "%s" }\n' "$threshold" > .pi/renew.json
+  printf '{ "threshold": "%s" }\n' "$threshold" > .pi/segue.json
 fi
 
 git add -A

@@ -1,15 +1,15 @@
-// Configuration: defaults < global (<agentDir>/renew.json) < project (<cwd>/.pi/renew.json,
+// Configuration: defaults < global (<agentDir>/segue.json) < project (<cwd>/.pi/segue.json,
 // only when the project is trusted). Pure apart from the file reads in loadConfig().
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { DEFAULT_CHECKPOINT_PROMPT, DEFAULT_RECOVERY_PROMPT } from "./prompts.ts";
 
-export interface RenewConfig {
+export interface SegueConfig {
 	/** "70%", "500k", "1.2m" or a token count. */
 	threshold: string;
 	/** Tokens kept free between the rotation threshold and Pi's own compaction trigger. */
 	headroom: number;
-	/** Automatic rotations allowed in one chain before pi-renew stops. */
+	/** Automatic rotations allowed in one chain before pi-segue stops. */
 	maxRotations: number;
 	checkpointPrompt: string;
 	recoveryPrompt: string;
@@ -19,7 +19,7 @@ export interface RenewConfig {
 	minNoteChars: number;
 }
 
-export const DEFAULTS: RenewConfig = {
+export const DEFAULTS: SegueConfig = {
 	threshold: "70%",
 	headroom: 32_000,
 	maxRotations: 20,
@@ -32,7 +32,7 @@ export const DEFAULTS: RenewConfig = {
 export const MAX_NOTE_CHARS = 30_000;
 
 export interface LoadedConfig {
-	config: RenewConfig;
+	config: SegueConfig;
 	/** Files that contributed, in precedence order. */
 	sources: string[];
 	/** Human-readable problems; invalid keys fall back to the lower layer. */
@@ -42,7 +42,7 @@ export interface LoadedConfig {
 type Layer = Record<string, unknown>;
 
 export function loadConfig(files: string[]): LoadedConfig {
-	let config: RenewConfig = { ...DEFAULTS };
+	let config: SegueConfig = { ...DEFAULTS };
 	const sources: string[] = [];
 	const errors: string[] = [];
 	for (const file of files) {
@@ -62,7 +62,7 @@ export function loadConfig(files: string[]): LoadedConfig {
 	return { config, sources, errors };
 }
 
-export function mergeLayer(base: RenewConfig, layer: Layer, baseDir: string, error: (message: string) => void): RenewConfig {
+export function mergeLayer(base: SegueConfig, layer: Layer, baseDir: string, error: (message: string) => void): SegueConfig {
 	const next = { ...base };
 	for (const [key, value] of Object.entries(layer)) {
 		switch (key) {

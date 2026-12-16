@@ -40,7 +40,7 @@ test("disabled compaction only subtracts headroom; tiny windows cannot rotate", 
 });
 
 test("project config overrides global per key; bad keys are reported and ignored", () => {
-	const dir = mkdtempSync(join(tmpdir(), "renew-config-"));
+	const dir = mkdtempSync(join(tmpdir(), "segue-config-"));
 	const global = join(dir, "global.json");
 	const project = join(dir, "project.json");
 	writeFileSync(join(dir, "recovery.md"), "Recover from FILE.\n");
@@ -57,7 +57,7 @@ test("project config overrides global per key; bad keys are reported and ignored
 });
 
 test("malformed JSON is an error, not a crash", () => {
-	const dir = mkdtempSync(join(tmpdir(), "renew-config-"));
+	const dir = mkdtempSync(join(tmpdir(), "segue-config-"));
 	writeFileSync(join(dir, "bad.json"), "{nope");
 	const loaded = loadConfig([join(dir, "bad.json")]);
 	assert.deepEqual(loaded.config, DEFAULTS);
@@ -65,7 +65,7 @@ test("malformed JSON is an error, not a crash", () => {
 });
 
 function project() {
-	const cwd = mkdtempSync(join(tmpdir(), "renew-ckpt-"));
+	const cwd = mkdtempSync(join(tmpdir(), "segue-ckpt-"));
 	const note = "N".repeat(250);
 	return { cwd, note };
 }

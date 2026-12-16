@@ -1,16 +1,16 @@
-// Test fixture: a scripted local model for driving real Pi through pi-renew rotations.
+// Test fixture: a scripted local model for driving real Pi through pi-segue rotations.
 // Loaded with -e by tests/scripted/run.py only. No network, no credentials.
 //
 // The "task" is TASK_STEPS steps; step k appends "step-k" to steps.log (so duplicate work is
 // visible) and creates step-k.txt. Reported usage grows with every assistant message in the
 // context, so the rotation threshold is crossed deterministically. Behaviour per scenario
-// (RENEW_SCENARIO): task | ignore | complete | blocked | invalid | loop.
+// (SEGUE_SCENARIO): task | ignore | complete | blocked | invalid | loop.
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Block = { type: "text"; text: string } | { type: "toolCall"; name: string; arguments: Record<string, unknown> };
 
-const SCENARIO = process.env.RENEW_SCENARIO ?? "task";
+const SCENARIO = process.env.SEGUE_SCENARIO ?? "task";
 const STEPS = Number(process.env.TASK_STEPS ?? 12);
 const PER_TURN = Number(process.env.TOKENS_PER_TURN ?? 4000);
 let jumped = false;
@@ -45,32 +45,32 @@ function decide(messages: any[]): Block[] {
 		}
 	}
 
-	const isRequest = lastUserText.startsWith("[pi-renew]") && !lastUserText.includes("<checkpoint");
+	const isRequest = lastUserText.startsWith("[pi-segue]") && !lastUserText.includes("<checkpoint");
 	const lastText = textOf(lastResult);
 	if (/Recorded \(|has not requested|rotation cancelled|already saved/.test(lastText)) return [{ type: "text", text: `STOPPED ${lastText.slice(0, 40)}` }];
 	if (isRequest) {
 		if (SCENARIO === "ignore") return [{ type: "text", text: "IGNORING_CHECKPOINT_REQUEST I keep going later." }];
 		if (SCENARIO === "complete" || SCENARIO === "blocked") {
-			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: SCENARIO, note: `Task ${SCENARIO}. DONE_THROUGH=${done}` } }];
+			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: SCENARIO, note: `Task ${SCENARIO}. DONE_THROUGH=${done}` } }];
 		}
 		const wrote = sinceUser.some((m) => m.role === "assistant" && m.content?.some((p: any) => p.type === "toolCall" && p.name === "write"));
 		const rejected = lastResult?.isError && textOf(lastResult).includes("Checkpoint rejected");
 		if (SCENARIO === "invalid") {
 			// Always claims a checkpoint file it never wrote.
-			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note: "x".repeat(300), updated: ["NEVER_WRITTEN.md"] } }];
+			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note: "x".repeat(300), updated: ["NEVER_WRITTEN.md"] } }];
 		}
 		if (!wrote) {
 			return [{ type: "toolCall", name: "write", arguments: { path: "CHECKPOINT.md", content: `# Checkpoint\nDONE_THROUGH=${done}\nNEXT: step ${done + 1}\n` } }];
 		}
 		if (rejected) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
 		const note = `Objective: complete steps 1..${STEPS} (each appends to steps.log and creates step-k.txt). DONE_THROUGH=${done}. Next action: run step ${done + 1}. Verification: steps.log lists each step once. No pending approvals. Checkpoint file: CHECKPOINT.md. `.padEnd(260, ".");
-		return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
+		return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
 	}
 
 	// A user prompt may cap the steps for this run ("steps 1 to 3", "steps up to 16").
 	let limit = STEPS;
 	for (const m of messages) {
-		if (m.role !== "user" || textOf(m).startsWith("[pi-renew]")) continue;
+		if (m.role !== "user" || textOf(m).startsWith("[pi-segue]")) continue;
 		const cap = /steps (?:1 to|up to) (\d+)/.exec(textOf(m));
 		if (cap) limit = Math.min(STEPS, Number(cap[1]));
 	}
@@ -81,14 +81,14 @@ function decide(messages: any[]): Block[] {
 }
 
 export default function (pi: ExtensionAPI): void {
-	// Simulates another extension refusing session replacement (RENEW_CANCEL_SWITCH=1).
-	if (process.env.RENEW_CANCEL_SWITCH === "1") pi.on("session_before_switch", () => ({ cancel: true }));
-	pi.registerProvider("renew-test", {
+	// Simulates another extension refusing session replacement (SEGUE_CANCEL_SWITCH=1).
+	if (process.env.SEGUE_CANCEL_SWITCH === "1") pi.on("session_before_switch", () => ({ cancel: true }));
+	pi.registerProvider("segue-test", {
 		baseUrl: "http://127.0.0.1/unused",
 		apiKey: "test-only",
 		api: "openai-completions",
 		models: [
-			{ id: "scripted", name: "Renew scripted", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4_000 },
+			{ id: "scripted", name: "Segue scripted", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4_000 },
 		],
 		streamSimple(model, context) {
 			const messages = context.messages as any[];
