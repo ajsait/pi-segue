@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-16
 
 - Automatic session rotation at a context threshold (`/segue on`), manual rotation (`/segue now`).
 - Validated checkpoints (`segue_checkpoint`: status, note, updated, references) with recorded git facts.

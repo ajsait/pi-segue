@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (local only, nothing pushed or published)
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -12,7 +12,8 @@ scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research 
 
 - Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
-  required CI check, linear history, no force pushes). Not published to npm.
+  required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
+- Released **v0.1.0** (GitHub release and tag). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
