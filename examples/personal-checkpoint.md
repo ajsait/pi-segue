@@ -13,7 +13,10 @@ Record:
 - Known issues and unresolved blockers.
 - Pending human approvals.
 - Exact next authorised action.
-- References to relevant instructions, specifications and artifacts.
+- References to the few instructions, specifications and artifacts the next action needs.
+- Background processes still running or possibly running: command, PID, log path and how to check on them (or that none are).
+
+Keep everything the next session needs in a lasting place, not /tmp or other temporary locations.
 
 Preserve existing work.
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+- Leaner recovery: the default recovery prompt reads the project's instructions and the checkpoint, then opens
+  other files only as the next action needs them (before: every file the checkpoint names). The checkpoint lists
+  them as "Files for the next action (open as needed)", and the agent is asked to name only the few files
+  (about five) the next action needs, also when the project uses its own checkpoint prompt. In a 23-rotation
+  chain each fresh conversation spent 50–93k tokens re-reading before working.
+- The default checkpoint prompt asks for background processes that may still be running (command, PID, log
+  path, how to check), and to move anything the next conversation needs out of /tmp. The default recovery
+  prompt checks on them and never relaunches one that is still running.
+- Custom prompts: the example prompts in `examples/` include the same points. Projects with their own prompt
+  files should add them there; only the few-references rule is applied automatically.
+
 ## [0.3.1] - 2026-12-17
 
 - The checkpoint records git state (branch, HEAD, `git status`) for every repository or worktree that holds a
