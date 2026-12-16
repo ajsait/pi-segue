@@ -19,7 +19,10 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 
 ## Unreleased slice: final reply, blocked/complete re-arm, extension input
 
-Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 33/33 scripted RPC scenarios (two full runs), 7/7 TUI variants. Each
+Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 33/33 scripted RPC scenarios (two full runs), 7/7 TUI variants. PR #4
+CI (ubuntu, Pi 1.10.0 and latest) green: all 33 scenarios, TUI `plain`, `lull`, `typing`, `paused`, `blocked` (Orca
+variants skip). First CI run failed: the colour reference `(main)` doesn't exist on runners, where git defaults to `master`.
+The TUI harness now runs `git init -b main`. Each
 slice test-first: the red run is recorded before the fix.
 
 - **Fixed: a run's final reply could start a rotation.** If the turn that crossed the threshold had no tool calls (an
