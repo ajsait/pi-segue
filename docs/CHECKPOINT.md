@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.2.
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 30 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 33 scripted RPC
 scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -16,6 +16,44 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 - Released **v0.1.0** and **v0.2.0** (GitHub releases and tags). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## Unreleased slice: final reply, blocked/complete re-arm, extension input
+
+Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 33/33 scripted RPC scenarios (two full runs), 7/7 TUI variants. Each
+slice test-first: the red run is recorded before the fix.
+
+- **Fixed: a run's final reply could start a rotation.** If the turn that crossed the threshold had no tool calls (an
+  answer, a question for the user), pi-segue forced a checkpoint turn and rotated. The reply left the screen, and limits
+  from the user's last message stayed in the old conversation. New scripted `final-reply` (threshold crossed by
+  "ALL_DONE" after "steps 1 to 4"): **red** before the fix (rotated; the new session did steps 5–6 unasked), green
+  after (no request; the next prompt rotates at its first tool turn; steps once each). Tried `event.continue` first:
+  it is false at every turn unless an extension proposes a continuation, so 29/31 scenarios stopped rotating. Now uses
+  `event.toolResults.length === 0`. Red/green re-confirmed by stashing the fix (HEAD `index.ts`: FAIL; fixed: PASS).
+- **Fixed: after `blocked`/`complete`, automatic rotation stayed off until `/segue on`.** New scripted
+  `blocked-resume`: the agent reports blocked after step 4; the user replies "approved, continue". **Red** before
+  the fix: steps 5–12 all ran in the first conversation, context about 50k against a 20k threshold, no rotation.
+  Now the pause is marked `untilUserInput`. The next `input` from the user (interactive/RPC, not another
+  extension) re-arms watching. Green: no work before the answer, one rotation after it, steps once each. ADR-0006 updated.
+- **Checked, not a bug: another extension's `sendUserMessage` right after the checkpoint.** New scripted
+  `extension-input` (a test extension sends a follow-up on the `segue_checkpoint` result). Passed first time,
+  3/3: held, delivered once in the new session, no blocked turn. With extension input excluded from the hold
+  (temporary change, reverted) it also passes: Pi queues it, the rotation is postponed, and it's delivered once in the
+  old session. Both routes are safe, so there's no code change. The scenario stays as a regression guard (loss,
+  duplication, dead turn).
+- **Footer status colours** (asked from a screenshot: `↻ 250k` was white under a dim footer). The status was
+  plain text, which Pi prints verbatim. TUI checks compare the status cell with what Pi draws on the same screen
+  (an independent reference): the footer path line (theme `dim`) and a `Warning:` notice (theme `warning`).
+  - Harness fix first: Pi's default theme draws `dim` as SGR 2 (faint), which pyte drops, so the first version of the
+    check passed with no fix (every cell `default`). `COLORTERM=truecolor` didn't change that. `tui.py`'s `Screen`
+    now records faint (in pyte's unused blink attribute). The check then went red: status `('default', False)`, footer
+    `('default', True)`.
+  - Watching `↻ 20k` → dim: red → green in all four companion variants.
+  - Found on the way: styled text reached RPC clients as raw ANSI (`\x1b[39m\x1b[2m↻ 20k…`). `auto` now asserts RPC
+    status text has no escapes: red → green by styling only when `ctx.mode === "tui"`.
+  - New TUI `paused` (`maxRotations: 1`): `↻ paused` vs the yellow `Warning:` (`cdcd00`). Red → green with `warning`.
+  - New TUI `blocked`: after `blocked`, `↻ paused` dim. Red (it was yellow after the previous slice) → green.
+  - `↻ checkpointing` / `↻ rotating` stay plain (normal text, brighter than the dim footer). Accent was considered,
+    but nothing on screen gives a reliable accent reference to test against.
 
 ## 0.2.0 slice (PR #2)
 
@@ -72,7 +110,8 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- None required. Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
+- Not run: a live (real-model) check of the final-reply and blocked-resume fixes.
+- Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 

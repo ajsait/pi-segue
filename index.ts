@@ -84,7 +84,8 @@ type Phase =
 	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string; manual: boolean }
 	/** A user message arrived after the checkpoint: let the agent handle it, then checkpoint again. */
 	| { kind: "postponed"; manual: boolean }
-	| { kind: "paused"; reason: string };
+	/** untilUserInput: the agent reported complete/blocked; the user's next message re-arms automatic rotation. */
+	| { kind: "paused"; reason: string; untilUserInput?: boolean };
 
 /** User input submitted while a rotation is pending, delivered to the next conversation. */
 type HeldInput = { text: string; images?: ImageContent[] };
@@ -126,15 +127,22 @@ export default function piSegue(pi: ExtensionAPI): void {
 	function updateStatus(ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
 		let text: string | undefined;
+		let colour: "dim" | "warning" | undefined;
 		if (phase.kind === "requested" || phase.kind === "postponed") text = "↻ checkpointing";
 		else if (phase.kind === "ready" || phase.kind === "rotating") text = "↻ rotating";
-		else if (state.enabled && phase.kind === "paused") text = "↻ paused";
+		else if (state.enabled && phase.kind === "paused") {
+			text = "↻ paused";
+			// After complete/blocked the pause is expected; other pauses mean rotation stopped unexpectedly.
+			colour = phase.untilUserInput ? "dim" : "warning";
+		}
 		else if (state.enabled) {
 			const t = threshold(ctx);
 			text = t ? `↻ ${formatTokens(t.tokens)}` : "↻ n/a";
+			colour = "dim";
 		}
 		try {
-			ctx.ui.setStatus(STATUS_KEY, text);
+			// Styled only in the TUI: RPC clients receive the status text verbatim.
+			ctx.ui.setStatus(STATUS_KEY, text && colour && ctx.mode === "tui" ? ctx.ui.theme.fg(colour, text) : text);
 		} catch {
 			// UI may already be gone during session replacement.
 		}
@@ -301,6 +309,11 @@ export default function piSegue(pi: ExtensionAPI): void {
 			};
 		}
 		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
+		// No tool calls: this is the run's final reply (an answer, a question for the user). Checkpointing now
+		// would force an unrequested turn and replace the screen holding that reply. The next run checks
+		// again at its first tool turn, with the user's new message in the conversation. (`event.continue`
+		// doesn't help here: it is false unless an extension proposes a continuation.)
+		if (event.toolResults.length === 0) return;
 		const tokens = ctx.getContextUsage()?.tokens;
 		const t = threshold(ctx);
 		if (recovered && recoveredBase === undefined && tokens != null) recoveredBase = tokens;
@@ -362,6 +375,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 	// User input submitted while a rotation is pending would otherwise land in a turn whose tools are
 	// blocked, or be dropped by the session replacement: hold it for the next conversation.
 	pi.on("input", (event, ctx) => {
+		// After complete/blocked, a new message from the user (an answer, a new request) is new authorised
+		// work: watch the threshold again. This continues nothing by itself.
+		if (phase.kind === "paused" && phase.untilUserInput && event.source !== "extension") {
+			phase = { kind: "watching" };
+			updateStatus(ctx);
+			return;
+		}
 		if (phase.kind !== "ready" && phase.kind !== "rotating") return;
 		held.push({ text: event.text, images: event.images });
 		notify(ctx, "pi-segue: the session is rotating; your message will be sent in the new conversation.");
@@ -458,9 +478,9 @@ export default function piSegue(pi: ExtensionAPI): void {
 
 			if (input.status !== "continue") {
 				const manual = phase.manual;
-				phase = { kind: "paused", reason: input.status === "complete" ? "task reported complete" : "task reported blocked" };
+				phase = { kind: "paused", reason: input.status === "complete" ? "task reported complete" : "task reported blocked", untilUserInput: true };
 				setToolActive(false);
-				notify(ctx, `pi-segue: task reported ${input.status}; not rotating.${manual ? "" : " Automatic rotation is paused for this conversation (/segue on resumes)."}`, "info");
+				notify(ctx, `pi-segue: task reported ${input.status}; not rotating.${manual ? "" : " Automatic rotation resumes with your next message."}`, "info");
 				updateStatus(ctx);
 				return {
 					content: [{ type: "text", text: `Recorded (${input.status}). pi-segue will not rotate. Now finish your reply to the user: a short summary${input.status === "blocked" ? " and exactly what you need from them" : ""}. Don't start new work.` }],

@@ -187,6 +187,8 @@ def scenario_auto(run):
     doc = open(sorted(docs)[0]).read()
     expect("Uncommitted changes" in doc and "steps.log" in doc, "checkpoint document lacks git facts")
     expect(oct(os.stat(sorted(docs)[0]).st_mode & 0o777) == "0o600", "checkpoint document is not private")
+    statuses = [ev.get("statusText") for ev in run.events if ev.get("method") == "setStatus" and ev.get("statusText")]
+    expect(statuses and not any("\x1b" in s for s in statuses), f"RPC status text carries terminal escapes: {statuses[:3]}")
     return f"{len(files) - 1} rotations, 24 steps once each"
 
 
@@ -291,6 +293,26 @@ def scenario_blocked(run):
     expect(any("reported blocked" in n for n in run.notifications), f"notifications {run.notifications}")
     expect("STOPPED Recorded (blocked)" in run.text_of(files[0][1]), "the agent did not get to give its final reply")
     return "blocked -> no rotation, final reply delivered"
+
+
+def scenario_blocked_resume(run):
+    """After status=blocked, nothing continues on its own; once the user answers, automatic rotation is armed again."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 1, f"rotated a blocked task ({len(files)} sessions)")
+    expect("STOPPED Recorded (blocked)" in run.text_of(files[0][1]), "the agent did not report blocked")
+    before = run.steps()
+    expect(len(before) < 12, f"work continued without the user: {before}")
+    run.prompt("approved, continue.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) >= 2, f"no rotation after the user answered ({run.notifications})")
+    chain_checks(run, files)
+    expect(run.steps() == [f"step-{k}" for k in range(1, 13)], f"steps {run.steps()}")
+    return f"blocked -> waited; after the user's answer {len(files) - 1} rotation(s); steps once each"
 
 
 def scenario_loop(run):
@@ -476,6 +498,25 @@ def queued_input(when, behavior, rotates=True, must_hold=False):
     return scenario
 
 
+def scenario_extension_input(run):
+    """Another extension sends a user message right after the checkpoint: delivered exactly once, never into a
+    turn whose tools are blocked, and the work isn't repeated."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    blocked = sum(run.text_of(entries).count("about to rotate") for _, entries in files)
+    expect(blocked == 0, f"{blocked} tool call(s) blocked: the message ran in a dead turn")
+    users = [i for i, (_, entries) in enumerate(files) for e in entries
+             if e.get("type") == "message" and e["message"].get("role") == "user" and "EXT_NOTE" in run.text_of([e])]
+    expect(len(users) == 1, f"EXT_NOTE delivered {len(users)} times ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
+    held = any("sent your message" in n for n in run.notifications)
+    return f"extension message delivered once in session {users[0] + 1}{' (held by pi-segue)' if held else ''}, no blocked turn, steps once each"
+
+
 def scenario_follow_user(run):
     """A user message during checkpointing doesn't cancel the rotation: a model that would follow the user
     and keep working is reminded right away and checkpoints within a few turns."""
@@ -621,7 +662,29 @@ def scenario_override(run):
     return "model override honoured: capped at 8k, rotated"
 
 
+def scenario_final_reply(run):
+    """Threshold crossed by the run's final reply (no tool calls): no checkpoint then, so the answer stays on
+    screen and no unrequested turn runs. The user's next run checkpoints and rotates at its first turn end."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 4.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 1, f"rotated after the final reply ({len(files)} sessions, steps {run.steps()})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 5)], f"steps {run.steps()}")
+    text = run.text_of(files[0][1])
+    expect("ALL_DONE steps=4" in text and "checkpoint requested" not in "\n".join(run.notifications) and "[pi-segue]" not in text, "checkpoint requested after the final reply")
+    run.prompt("Do the task: steps 1 to 6.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 2, f"expected one rotation in the next run, got {len(files) - 1} ({run.notifications})")
+    chain_checks(run, files)
+    expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
+    return "no checkpoint after the final reply; rotated in the next run; steps once each"
+
+
 SCENARIOS = {
+    "final-reply": (scenario_final_reply, {"steps": 6, "env": {"TOKENS_PER_TURN": "4500"}}),
     "auto": (scenario_auto, {"steps": 24}),
     "manual": (scenario_manual, {"steps": 3, "config": {"threshold": "90k"}}),
     "manual-busy": (scenario_manual_busy, {"steps": 6, "config": {"threshold": "90k"}, "env": {"TOKENS_PER_TURN": "4000"}}),
@@ -630,6 +693,7 @@ SCENARIOS = {
     "session-file": (scenario_session_file, {"scenario": "session-file", "steps": 8}),
     "complete": (scenario_complete, {"scenario": "complete"}),
     "blocked": (scenario_blocked, {"scenario": "blocked"}),
+    "blocked-resume": (scenario_blocked_resume, {"scenario": "blocked-resume"}),
     "loop": (scenario_loop, {"scenario": "loop"}),
     "loop-late": (scenario_loop_late, {"env": {"BASE_AFTER_ROTATION": "17000"}}),
     "max": (scenario_max, {"steps": 24, "config": {"threshold": "20k", "maxRotations": 2}}),
@@ -644,6 +708,7 @@ SCENARIOS = {
     "followup-write": (queued_input("write", "followUp"), {"steps": 8}),
     "steer-write": (queued_input("write", "steer"), {"steps": 8}),
     "steer-cancelled": (queued_input("end", "steer", rotates=False, must_hold=True), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1", "SEGUE_CANCEL_DELAY_MS": "1500"}}),
+    "extension-input": (scenario_extension_input, {"steps": 8, "env": {"SEGUE_EXT_INPUT": "1"}}),
     "follow-user": (scenario_follow_user, {"scenario": "follow-user", "steps": 16}),
     "busy": (scenario_busy, {"scenario": "busy", "steps": 24}),
     "busy-forever": (scenario_busy_forever, {"scenario": "busy-forever", "steps": 30}),

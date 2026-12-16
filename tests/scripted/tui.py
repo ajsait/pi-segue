@@ -24,14 +24,24 @@ class Failure(Exception):
     pass
 
 
+class Screen(pyte.Screen):
+    """pyte drops SGR 2 (faint), which Pi's default theme uses for "dim". Record it in the otherwise
+    unused blink attribute so tests can compare it."""
+    def select_graphic_rendition(self, *attrs, **kwargs):
+        mapped = []
+        for a in attrs:
+            mapped += [5] if a == 2 else [22, 25] if a == 22 else [a]
+        super().select_graphic_rendition(*mapped, **kwargs)
+
+
 class Pi:
-    def __init__(self, name, companions=(), steps=24, cols=120, rows=50, env_override=None):
+    def __init__(self, name, companions=(), steps=24, cols=120, rows=50, env_override=None, config=None):
         self.root = os.path.join(OUT, name)
         self.agent, self.project, self.sessions = (os.path.join(self.root, d) for d in ("agent", "project", "sessions"))
         os.makedirs(f"{self.agent}/extensions")
         os.makedirs(self.project)
         json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True}, open(f"{self.agent}/settings.json", "w"))
-        json.dump({"threshold": "20k"}, open(f"{self.agent}/segue.json", "w"))
+        json.dump(config or {"threshold": "20k"}, open(f"{self.agent}/segue.json", "w"))
         if "lull" in companions:
             shutil.copytree(LULL, f"{self.agent}/extensions/lull", ignore=shutil.ignore_patterns("tests", ".git", "node_modules", "*.md"))
             open(f"{self.agent}/lull", "w").write("on\n")
@@ -41,7 +51,7 @@ class Pi:
         subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
         open(f"{self.project}/README.md", "w").write("disposable test project\n")
         self.cols, self.rows = cols, rows
-        self.screen = pyte.Screen(cols, rows)
+        self.screen = Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ORCA_", "PI_SESSION", "PI_CODING_AGENT"))}
         env.update(PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", TERM="xterm-256color", SEGUE_SCENARIO="task", TASK_STEPS=str(steps))
@@ -111,6 +121,16 @@ class Pi:
                 time.sleep(0.1)
 
 
+def colour_of(pi, needle):
+    """(foreground, faint) of the first character of the last on-screen line containing needle."""
+    for y in reversed(range(pi.rows)):
+        line = "".join(pi.screen.buffer[y][x].data for x in range(pi.cols))
+        if needle in line:
+            cell = pi.screen.buffer[y][line.index(needle)]
+            return cell.fg, cell.blink
+    raise Failure(f"{needle!r} not on screen")
+
+
 def footer(pi):
     lines = [line for line in pi.text().splitlines() if line.strip()]
     return "\n".join(lines[-3:])
@@ -165,9 +185,61 @@ def run_typing():
             pi.close()
 
 
+def run_paused():
+    """When automatic rotation stops for a reason the user should notice (here maxRotations), the
+    footer status shows "paused" in the theme's warning colour, the colour Pi uses for warnings."""
+    pi = None
+    start = time.time()
+    try:
+        pi = Pi("paused", steps=12, config={"threshold": "20k", "maxRotations": 1})
+        pi.type("/segue on")
+        pi.wait_for("pi-segue on", 10)
+        pi.type("Do the task: steps 1 to 12.")
+        pi.wait_for("reached maxRotations", 90, "never paused at maxRotations")
+        pi.wait_for("↻ paused", 10, "footer status does not show paused")
+        warning, status = colour_of(pi, "Warning:"), colour_of(pi, "↻ paused")
+        if warning == ("default", False):
+            raise Failure("the warning notice is unstyled: this test can't tell colours apart")
+        if status != warning:
+            raise Failure(f"paused status colour {status}, expected the warning colour {warning}")
+        return "paused", True, f"paused status in the warning colour {warning[0]} ({time.time() - start:.0f}s)"
+    except Exception as error:
+        return "paused", False, f"{type(error).__name__}: {error}"
+    finally:
+        if pi:
+            pi.close()
+
+
+def run_blocked():
+    """After the agent reports blocked, the pause is expected (the user's next message re-arms rotation):
+    the footer status stays dim, not a warning."""
+    pi = None
+    start = time.time()
+    try:
+        pi = Pi("blocked", steps=12, env_override={"SEGUE_SCENARIO": "blocked"})
+        pi.type("/segue on")
+        pi.wait_for("pi-segue on", 10)
+        pi.type("Do the task: steps 1 to 12.")
+        pi.wait_for("reported blocked", 60, "the agent never reported blocked")
+        pi.wait_for("↻ paused", 10, "footer status does not show paused")
+        dim, status = colour_of(pi, "(main)"), colour_of(pi, "↻ paused")
+        if status != dim:
+            raise Failure(f"paused-after-blocked status colour {status}, expected the footer's dim {dim}")
+        return "blocked", True, f"paused-after-blocked status dim ({time.time() - start:.0f}s)"
+    except Exception as error:
+        return "blocked", False, f"{type(error).__name__}: {error}"
+    finally:
+        if pi:
+            pi.close()
+
+
 def run_variant(name):
     if name == "typing":
         return run_typing()
+    if name == "paused":
+        return run_paused()
+    if name == "blocked":
+        return run_blocked()
     companions = {"plain": (), "lull": ("lull",), "orca": ("orca",), "orca+lull": ("orca", "lull")}[name]
     if "lull" in companions and not os.path.isfile(f"{LULL}/index.ts"):
         return name, None, f"pi-lull not found at {LULL} (set PI_LULL_DIR)"
@@ -195,6 +267,10 @@ def run_variant(name):
             raise Failure("kickoff line not rendered")
         if "↻ 20k" not in screen:
             raise Failure("footer status not visible")
+        # Pi draws the footer's path/session line with theme "dim"; the idle status should match it.
+        dim, status = colour_of(pi, "(main)"), colour_of(pi, "↻ 20k")
+        if status != dim:
+            raise Failure(f"footer status colour {status}, expected the footer's dim {dim}")
         # The footer shows the session name ("<first prompt> · segue N"); only the chat area counts.
         if any("Do the task: steps 1 to 24." in line and "· segue" not in line for line in screen.splitlines()):
             raise Failure("the original prompt is still on screen: the view was not replaced by a fresh session")
@@ -207,9 +283,9 @@ def run_variant(name):
 
 
 def main():
-    names = sys.argv[1:] or ["plain", "lull", "orca", "orca+lull", "typing"]
+    names = sys.argv[1:] or ["plain", "lull", "orca", "orca+lull", "typing", "paused", "blocked"]
     print(f"pi {subprocess.run(['pi', '--version'], capture_output=True, text=True).stdout.strip()} · TUI")
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         results = list(pool.map(run_variant, names))
     failed = 0
     for name, ok, detail in results:
