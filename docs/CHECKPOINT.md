@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-17 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.3.1), public at github.com/ajsait/pi-segue
+Updated: 2026-12-17 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.4.0), public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -13,12 +13,12 @@ scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live st
 - Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
   required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
-- Released **v0.1.0**, **v0.2.0**, **v0.3.0** and **v0.3.1** (GitHub releases and tags). Not published to npm.
+- Released **v0.1.0**, **v0.2.0**, **v0.3.0**, **v0.3.1** and **v0.4.0** (GitHub releases and tags). Not published to npm.
 - Installed globally from git (user scope, `~/.pi/agent/settings.json`), updated with `pi update --extensions`;
   0.3.1 installed 2026-12-17. New users: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
-## Unreleased slice (branch `feat/leaner-recovery`): leaner recovery, background jobs, lasting locations
+## 0.4.0 slice (PR #8, released 0.4.0): leaner recovery, background jobs, lasting locations
 
 Follow-up to the vial feedback: the instructions given to vial's own prompts that apply to any project went into
 pi-segue's defaults. Model policy as dated decisions stayed vial-only (quota management; 0.3.1 already records

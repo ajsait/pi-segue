@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-17
 
 - Leaner recovery: the default recovery prompt reads the project's instructions and the checkpoint, then opens
   other files only as the next action needs them (before: every file the checkpoint names). The checkpoint lists
