@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-16
 
 - Fix: a provider error during the checkpoint turn no longer leaves pi-segue stuck "checkpointing"; the
   rotation is cancelled and paused, and `/segue now` retries.

@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements` (PR #2) on top of `main`, public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.2.0), public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -13,11 +13,11 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live st
 - Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
   required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
-- Released **v0.1.0** (GitHub release and tag). Not published to npm.
+- Released **v0.1.0** and **v0.2.0** (GitHub releases and tags). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
-## Unreleased slice (branch `improvements`)
+## 0.2.0 slice (PR #2)
 
 Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scripted RPC scenarios (two full runs), 5/5 TUI variants, 9 live Haiku probe trials. CI (ubuntu, Pi 1.10.0 and latest) green on PR #2: all 30 scripted scenarios and TUI `plain`, `lull`, `typing` pass on both; `steer-end` and `steer-cancelled` went through the hold there too; Orca TUI variants skip (no Orca extensions on runners).
 
@@ -72,8 +72,7 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- PR #2 (https://github.com/ajsait/pi-segue/pull/2) awaits code-owner review and merge by @ajsait. A release
-  (version bump, CHANGELOG section, tag) is a separate decision.
+- None required. Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
