@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.1] - 2026-12-17
 
 - The checkpoint records git state (branch, HEAD, `git status`) for every repository or worktree that holds a
   file the checkpoint names, not only the working directory. Work in a separate worktree was missing from the
