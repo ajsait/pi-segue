@@ -1,0 +1,559 @@
+// pi-renew - automatic session rotation for Pi.
+//
+// When the active context reaches a threshold during a run, pi-renew asks the agent for a
+// checkpoint, validates it, opens a genuinely new Pi session in the same process (the old one
+// stays in /resume, linked as parentSession) and submits a recovery prompt so the work continues.
+//
+//   /renew              status
+//   /renew on | off     enable or pause automatic rotation for this conversation chain
+//   /renew now          checkpoint and rotate now (works when automatic rotation is off)
+//   /renew threshold X  set the threshold for this chain ("500k", "60%")
+//
+// Lifecycle (ADR-0002): turn_end (threshold reached) -> request checkpoint via a boundary
+// custom_message + continue -> agent calls renew_checkpoint (validated, terminates the run)
+// -> agent_settled -> pi.sendUserMessage("/renew __rotate <token>", expandPromptTemplates)
+// -> command context -> ctx.newSession({ setup: carry state, withSession: send kickoff }).
+// Copyright (c) 2026 Alvi Sait. MIT License - see LICENSE.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { StringEnum } from "@earendil-works/pi-ai";
+import {
+	CONFIG_DIR_NAME,
+	getAgentDir,
+	type ExtensionAPI,
+	type ExtensionCommandContext,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import {
+	checkpointPathFor,
+	displayPath,
+	renderCheckpointDocument,
+	validateCheckpoint,
+	type CheckpointInput,
+	type CheckpointStatus,
+	type ProjectFacts,
+} from "./lib/checkpoint.ts";
+import { effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
+import { buildCheckpointRequest, buildKickoff, buildReminder } from "./lib/prompts.ts";
+
+const TOOL = "renew_checkpoint";
+const MESSAGE_TYPE = "pi-renew";
+const STATE_ENTRY = "pi-renew-state";
+const CARRY_ENTRY = "pi-renew-carry";
+const STATUS_KEY = "pi-renew";
+/** Reminders after the agent stops without a valid checkpoint. */
+const MAX_REMINDERS = 2;
+/** Rejected renew_checkpoint calls before the rotation is abandoned. */
+const MAX_INVALID_CHECKPOINTS = 3;
+
+/** Persisted per session (custom entry) and carried into the replacement session. */
+interface ChainState {
+	enabled: boolean;
+	/** Session-level threshold override set with /renew threshold. */
+	threshold?: string;
+	/** Rotations already completed in this chain. */
+	rotations: number;
+	chainId: string;
+	/** Set on a session that was rotated away from; resuming it does not resume automation. */
+	rotatedOut?: boolean;
+}
+
+interface Carry {
+	state: ChainState;
+	model?: { provider: string; id: string };
+	thinking?: string;
+	activeTools: string[];
+	sessionName?: string;
+	checkpointPath?: string;
+	parentSession?: string;
+}
+
+type Phase =
+	| { kind: "watching" }
+	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number }
+	| { kind: "ready"; kickoff: string; checkpointPath?: string }
+	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string }
+	| { kind: "paused"; reason: string };
+
+type RenewDetails = { kind: "request" | "reminder" | "kickoff"; summary: string };
+
+export default function piRenew(pi: ExtensionAPI): void {
+	let state: ChainState = newChain();
+	let phase: Phase = { kind: "watching" };
+	let loaded: LoadedConfig = loadConfig([]);
+	let turnsThisSession = 0;
+	let recovering = false;
+	let lastCheckpointPath: string | undefined;
+
+	function newChain(): ChainState {
+		return { enabled: false, rotations: 0, chainId: randomUUID() };
+	}
+
+	function reloadConfig(ctx: ExtensionContext): void {
+		const files = [join(getAgentDir(), "renew.json")];
+		if (ctx.isProjectTrusted()) files.push(join(ctx.cwd, CONFIG_DIR_NAME, "renew.json"));
+		loaded = loadConfig(files);
+	}
+
+	function persist(): void {
+		pi.appendEntry(STATE_ENTRY, { ...state });
+	}
+
+	function threshold(ctx: ExtensionContext) {
+		const parsed = parseThreshold(state.threshold ?? loaded.config.threshold) ?? parseThreshold("70%")!;
+		const window = ctx.getContextUsage()?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+		const settings = pi.getSettings() as { compaction?: { enabled?: boolean; reserveTokens?: number; modelOverrides?: Record<string, { reserveTokens?: number }> } };
+		const key = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+		const compaction = {
+			enabled: settings.compaction?.enabled ?? true,
+			reserveTokens: settings.compaction?.modelOverrides?.[key]?.reserveTokens ?? settings.compaction?.reserveTokens ?? 16_384,
+		};
+		return effectiveThreshold(parsed, window, compaction, loaded.config.headroom);
+	}
+
+	function updateStatus(ctx: ExtensionContext): void {
+		if (!ctx.hasUI) return;
+		let text: string | undefined;
+		if (phase.kind === "requested") text = "↻ checkpointing";
+		else if (phase.kind === "ready" || phase.kind === "rotating") text = "↻ rotating";
+		else if (state.enabled && phase.kind === "paused") text = "↻ paused";
+		else if (state.enabled) {
+			const t = threshold(ctx);
+			text = t ? `↻ ${formatTokens(t.tokens)}` : "↻ n/a";
+		}
+		try {
+			ctx.ui.setStatus(STATUS_KEY, text);
+		} catch {
+			// UI may already be gone during session replacement.
+		}
+	}
+
+	function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info"): void {
+		try {
+			if (ctx.hasUI) ctx.ui.notify(message, level);
+		} catch {
+			// Stale context after replacement: nothing useful to do.
+		}
+	}
+
+	function setToolActive(active: boolean): void {
+		const tools = pi.getActiveTools();
+		const has = tools.includes(TOOL);
+		if (active && !has) pi.setActiveTools([...tools, TOOL]);
+		if (!active && has) pi.setActiveTools(tools.filter((name) => name !== TOOL));
+	}
+
+	function pause(ctx: ExtensionContext, reason: string, level: "info" | "warning" | "error" = "warning"): void {
+		phase = { kind: "paused", reason };
+		setToolActive(false);
+		notify(ctx, `pi-renew: ${reason}`, level);
+		updateStatus(ctx);
+	}
+
+	function requestMessage(reason: string) {
+		const c = loaded.config;
+		return {
+			customType: MESSAGE_TYPE,
+			content: buildCheckpointRequest(c.checkpointPrompt, { requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars, reason }),
+			display: true,
+			details: { kind: "request", summary: reason } satisfies RenewDetails,
+		};
+	}
+
+	function startRequest(manual: boolean): void {
+		phase = { kind: "requested", at: Date.now(), manual, reminders: 0, invalid: 0 };
+		setToolActive(true);
+	}
+
+	async function projectFacts(cwd: string): Promise<ProjectFacts> {
+		const facts: ProjectFacts = { cwd };
+		const git = async (...args: string[]) => {
+			const result = await pi.exec("git", ["-C", cwd, ...args], { timeout: 5_000 });
+			return result.code === 0 ? result.stdout : undefined;
+		};
+		try {
+			if ((await git("rev-parse", "--is-inside-work-tree"))?.trim() !== "true") return facts;
+			facts.branch = (await git("rev-parse", "--abbrev-ref", "HEAD"))?.trim();
+			facts.head = (await git("rev-parse", "--short", "HEAD"))?.trim();
+			const status = await git("status", "--porcelain=v1", "--untracked-files=normal");
+			if (status !== undefined) facts.changed = status.split("\n").filter(Boolean);
+		} catch {
+			// Not fatal: the checkpoint simply has fewer recorded facts.
+		}
+		return facts;
+	}
+
+	// ---------------------------------------------------------------- session lifecycle
+
+	pi.on("session_start", async (event, ctx) => {
+		reloadConfig(ctx);
+		phase = { kind: "watching" };
+		turnsThisSession = 0;
+		recovering = false;
+		lastCheckpointPath = undefined;
+		setToolActive(false);
+		for (const error of loaded.errors) notify(ctx, `pi-renew config: ${error}`, "warning");
+
+		const entries = ctx.sessionManager.getEntries();
+		const carry = entries.find((e) => e.type === "custom" && e.customType === CARRY_ENTRY) as { data?: Carry } | undefined;
+		if (event.reason === "new" && carry?.data && entries.every((e) => !(e.type === "custom" && e.customType === STATE_ENTRY))) {
+			await adoptCarry(carry.data, ctx);
+		} else {
+			const saved = [...entries].reverse().find((e) => e.type === "custom" && e.customType === STATE_ENTRY) as { data?: ChainState } | undefined;
+			state = saved?.data ? { ...saved.data } : newChain();
+			if (state.rotatedOut || event.reason === "fork") state = { ...state, enabled: false, rotatedOut: undefined };
+			if (event.reason === "new" && !carry) state = newChain();
+		}
+		updateStatus(ctx);
+	});
+
+	async function adoptCarry(carry: Carry, ctx: ExtensionContext): Promise<void> {
+		state = { ...carry.state, rotations: carry.state.rotations + 1, rotatedOut: undefined };
+		persist();
+		recovering = true;
+		lastCheckpointPath = carry.checkpointPath;
+		// newSession() starts from the settings default model; restore what the chain was using.
+		if (carry.model && (ctx.model?.provider !== carry.model.provider || ctx.model?.id !== carry.model.id)) {
+			const model = ctx.modelRegistry.find(carry.model.provider, carry.model.id);
+			if (!model || !(await pi.setModel(model))) notify(ctx, `pi-renew: could not restore model ${carry.model.provider}/${carry.model.id}`, "warning");
+		}
+		if (carry.thinking && pi.getThinkingLevel() !== carry.thinking) pi.setThinkingLevel(carry.thinking as never);
+		const known = new Set(pi.getAllTools().map((tool) => tool.name));
+		const tools = carry.activeTools.filter((name) => known.has(name) && name !== TOOL);
+		if (tools.length) pi.setActiveTools(tools);
+		const base = (carry.sessionName ?? "").replace(/ · renew \d+$/, "").trim();
+		pi.setSessionName(`${base || "task"} · renew ${state.rotations}`);
+	}
+
+	pi.on("session_shutdown", (_event, ctx) => {
+		try {
+			ctx.ui.setStatus(STATUS_KEY, undefined);
+		} catch {
+			// ignore
+		}
+	});
+
+	// ---------------------------------------------------------------- threshold detection
+
+	pi.on("turn_end", (event, ctx) => {
+		turnsThisSession++;
+		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
+		const tokens = ctx.getContextUsage()?.tokens;
+		const t = threshold(ctx);
+		if (tokens == null || !t || tokens < t.tokens) {
+			recovering = false;
+			return;
+		}
+		if (recovering && turnsThisSession <= 1) {
+			// The fresh conversation is over the threshold before doing any work: rotating again
+			// would loop. Leave it to the user (native compaction still protects the window).
+			pause(ctx, `context is already ${formatTokens(tokens)} right after a rotation (threshold ${formatTokens(t.tokens)}); automatic rotation paused to avoid a loop. Lower the instructions/checkpoint size or raise the threshold.`, "error");
+			return;
+		}
+		recovering = false;
+		if (state.rotations >= loaded.config.maxRotations) {
+			pause(ctx, `reached maxRotations (${loaded.config.maxRotations}); automatic rotation paused. Native compaction remains active.`);
+			return;
+		}
+		startRequest(false);
+		updateStatus(ctx);
+		const reason = `Context is ${formatTokens(tokens)} tokens (rotation threshold ${formatTokens(t.tokens)}).`;
+		return { entries: [...event.entries, { type: "custom_message" as const, ...requestMessage(reason) }], continue: true };
+	});
+
+	pi.on("agent_before_settle", (event, ctx) => {
+		if (phase.kind !== "requested" || event.outcome !== "completed") return;
+		if (phase.reminders >= MAX_REMINDERS) {
+			pause(ctx, "the agent stopped without a valid checkpoint; rotation cancelled. Run /renew now to retry.", "error");
+			return;
+		}
+		phase.reminders++;
+		const c = loaded.config;
+		const content = buildReminder({ requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars, attempt: phase.reminders });
+		return {
+			entries: [
+				...event.entries,
+				{ type: "custom_message" as const, customType: MESSAGE_TYPE, content, display: true, details: { kind: "reminder", summary: `checkpoint reminder ${phase.reminders}` } satisfies RenewDetails },
+			],
+			continue: true,
+		};
+	});
+
+	pi.on("agent_settled", (event, ctx) => {
+		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready")) {
+			pause(ctx, "rotation cancelled because the run was interrupted. Run /renew now to retry.", "info");
+			return;
+		}
+		if (phase.kind !== "ready") return;
+		const token = randomUUID();
+		phase = { kind: "rotating", token, kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+		updateStatus(ctx);
+		// Deferred by Pi until all agent_settled handlers finish; runs as a command (ADR-0002).
+		pi.sendUserMessage(`/renew __rotate ${token}`, { expandPromptTemplates: true });
+	});
+
+	// Once a checkpoint is saved, nothing may change the project before the rotation.
+	pi.on("tool_call", (event) => {
+		if ((phase.kind === "ready" || phase.kind === "rotating") && event.toolName !== TOOL) {
+			return { block: true, reason: "pi-renew: the checkpoint is saved and the session is about to rotate. Stop here; the next conversation continues the work." };
+		}
+	});
+
+	// ---------------------------------------------------------------- checkpoint tool
+
+	pi.registerTool({
+		name: TOOL,
+		label: "Renew checkpoint",
+		description:
+			"Report the checkpoint for an automatic session rotation. Only call this when pi-renew has asked for a checkpoint; the conversation then continues in a fresh session.",
+		parameters: Type.Object({
+			status: StringEnum(["continue", "complete", "blocked"] as const, {
+				description: "continue: authorised work remains. complete: the task is finished. blocked: no further safe progress without the user.",
+			}),
+			note: Type.String({ description: "Self-contained handoff for the next conversation." }),
+			files: Type.Optional(Type.Array(Type.String(), { description: "Checkpoint or progress files you updated." })),
+		}),
+		defaultActive: false,
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			if (phase.kind === "ready" || phase.kind === "rotating") {
+				return { content: [{ type: "text", text: "The checkpoint is already saved. Stop here." }], details: {}, terminate: true };
+			}
+			if (phase.kind !== "requested") {
+				throw new Error("pi-renew has not requested a checkpoint. Do not call renew_checkpoint unless asked.");
+			}
+			const input: CheckpointInput = { status: params.status as CheckpointStatus, note: params.note, files: params.files };
+			const c = loaded.config;
+			const { errors, files } = validateCheckpoint(input, { cwd: ctx.cwd, requestedAt: phase.at, requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars });
+			if (errors.length) {
+				phase.invalid++;
+				if (phase.invalid >= MAX_INVALID_CHECKPOINTS) {
+					pause(ctx, `checkpoint rejected ${phase.invalid} times; rotation cancelled. Last problems: ${errors.join(" ")}`, "error");
+					throw new Error(`Checkpoint rejected and rotation cancelled: ${errors.join(" ")} Continue normally.`);
+				}
+				throw new Error(`Checkpoint rejected: ${errors.join(" ")} Fix this and call renew_checkpoint again.`);
+			}
+
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			const document = renderCheckpointDocument({
+				input,
+				files,
+				facts: await projectFacts(ctx.cwd),
+				createdAt: new Date(),
+				sessionFile,
+				rotation: state.rotations,
+				contextTokens: ctx.getContextUsage()?.tokens ?? undefined,
+			});
+			const path = checkpointPathFor(sessionFile);
+			if (path) {
+				try {
+					mkdirSync(dirname(path), { recursive: true });
+					writeFileSync(path, document, { mode: 0o600 });
+					lastCheckpointPath = path;
+				} catch (error) {
+					phase.invalid++;
+					throw new Error(`pi-renew could not save the checkpoint (${error instanceof Error ? error.message : String(error)}). Call renew_checkpoint again.`);
+				}
+			}
+
+			if (input.status !== "continue") {
+				const manual = phase.manual;
+				phase = { kind: "paused", reason: input.status === "complete" ? "task reported complete" : "task reported blocked" };
+				setToolActive(false);
+				notify(ctx, `pi-renew: task reported ${input.status}; not rotating.${manual ? "" : " Automatic rotation is paused for this conversation (/renew on resumes)."}`, "info");
+				updateStatus(ctx);
+				return {
+					content: [{ type: "text", text: `Recorded (${input.status}). pi-renew will not rotate; the run stops here so the user can review.` }],
+					details: { path },
+					terminate: true,
+				};
+			}
+
+			const kickoff = buildKickoff(c.recoveryPrompt, { path, document });
+			phase = { kind: "ready", kickoff, checkpointPath: path };
+			setToolActive(false);
+			updateStatus(ctx);
+			return {
+				content: [{ type: "text", text: `Checkpoint saved${path ? ` to ${path}` : ""}. The conversation rotates when this turn ends. Stop now.` }],
+				details: { path },
+				terminate: true,
+			};
+		},
+	});
+
+	// ---------------------------------------------------------------- rotation
+
+	async function rotate(token: string, ctx: ExtensionCommandContext): Promise<void> {
+		if (phase.kind !== "rotating" || phase.token !== token) return; // stale or duplicate dispatch
+		await ctx.waitForIdle();
+		if (ctx.hasPendingMessages()) {
+			// The user queued input; let it run and retry at the next settle.
+			phase = { kind: "ready", kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+			return;
+		}
+		const { kickoff, checkpointPath } = phase;
+		const parentSession = ctx.sessionManager.getSessionFile();
+		const carry: Carry = {
+			state: { ...state, rotatedOut: undefined },
+			model: ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
+			thinking: pi.getThinkingLevel(),
+			activeTools: pi.getActiveTools().filter((name) => name !== TOOL),
+			sessionName: pi.getSessionName() ?? firstUserText(ctx),
+			checkpointPath,
+			parentSession,
+		};
+		const rotation = carry.state.rotations + 1;
+		pi.appendEntry(STATE_ENTRY, { ...state, rotatedOut: true });
+
+		let replaced = false;
+		try {
+			const result = await ctx.newSession({
+				parentSession,
+				setup: async (sessionManager) => {
+					sessionManager.appendCustomEntry(CARRY_ENTRY, carry);
+				},
+				withSession: async (next) => {
+					replaced = true;
+					// Never throw from here: a throw exits Pi's TUI. Don't await the run either, so
+					// this command returns and consecutive rotations don't nest.
+					try {
+						const sent = next.sendMessage(
+							{ customType: MESSAGE_TYPE, content: kickoff, display: true, details: { kind: "kickoff", summary: `rotation ${rotation}` } satisfies RenewDetails },
+							{ triggerTurn: true },
+						);
+						const failed = (error: unknown) => notify(next, `pi-renew: recovery prompt failed: ${error instanceof Error ? error.message : String(error)}. The checkpoint is at ${checkpointPath ?? "the previous session"}.`, "error");
+						if (next.mode === "print") await sent.catch(failed);
+						else void sent.catch(failed);
+					} catch (error) {
+						notify(next, `pi-renew: could not submit the recovery prompt: ${error instanceof Error ? error.message : String(error)}`, "error");
+					}
+				},
+			});
+			if (result.cancelled) {
+				pi.appendEntry(STATE_ENTRY, { ...state });
+				pause(ctx, "another extension cancelled the new session; staying in this conversation. Run /renew now to retry.", "error");
+			}
+		} catch (error) {
+			if (replaced) return;
+			try {
+				pi.appendEntry(STATE_ENTRY, { ...state });
+				pause(ctx, `could not open a new session: ${error instanceof Error ? error.message : String(error)}`, "error");
+			} catch {
+				// The old runtime is gone; Pi reports the failure itself.
+			}
+		}
+	}
+
+	function firstUserText(ctx: ExtensionContext): string | undefined {
+		for (const entry of ctx.sessionManager.getBranch()) {
+			if (entry.type !== "message" || entry.message.role !== "user") continue;
+			const content = entry.message.content;
+			const text = typeof content === "string" ? content : content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+			const clean = text.replace(/\s+/g, " ").trim();
+			if (clean) return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+		}
+		return undefined;
+	}
+
+	// ---------------------------------------------------------------- command
+
+	function statusText(ctx: ExtensionContext): string {
+		const usage = ctx.getContextUsage();
+		const t = threshold(ctx);
+		const phaseText =
+			phase.kind === "paused" ? `paused (${phase.reason})` : phase.kind === "requested" ? "waiting for checkpoint" : phase.kind === "watching" ? "watching" : "rotating";
+		const lines = [
+			`pi-renew: ${state.enabled ? "on" : "off"} · ${phaseText}`,
+			t
+				? `threshold ${formatTokens(t.tokens)}${t.capped ? ` (asked ${state.threshold ?? loaded.config.threshold} = ${formatTokens(t.requested)}, capped below compaction)` : ` (${state.threshold ?? loaded.config.threshold})`}`
+				: "threshold: unavailable for this model (context window too small)",
+			`context ${usage?.tokens != null ? formatTokens(usage.tokens) : "?"} of ${usage ? formatTokens(usage.contextWindow) : "?"}`,
+			`rotations in this chain: ${state.rotations}/${loaded.config.maxRotations}`,
+		];
+		if (lastCheckpointPath) lines.push(`last checkpoint: ${displayPath(lastCheckpointPath, ctx.cwd)}`);
+		lines.push(`config: ${loaded.sources.length ? loaded.sources.join(", ") : "defaults"}`);
+		return lines.join("\n");
+	}
+
+	pi.registerCommand("renew", {
+		description: "Automatic session rotation: on, off, now, threshold <value>, status",
+		getArgumentCompletions: (prefix) =>
+			["on", "off", "now", "status", "threshold "].filter((item) => item.startsWith(prefix)).map((item) => ({ value: item, label: item.trim() })),
+		handler: async (args, ctx) => {
+			const [sub = "status", ...rest] = args.trim().split(/\s+/).filter(Boolean);
+			switch (sub) {
+				case "__rotate":
+					await rotate(rest[0] ?? "", ctx);
+					return;
+				case "status":
+					notify(ctx, statusText(ctx));
+					return;
+				case "on": {
+					state.enabled = true;
+					if (phase.kind === "paused") phase = { kind: "watching" };
+					persist();
+					const t = threshold(ctx);
+					notify(ctx, t ? `pi-renew on: rotates at ${formatTokens(t.tokens)} context tokens${t.capped ? " (capped below native compaction)" : ""}.` : "pi-renew on, but this model's context window is too small to rotate safely.", t ? "info" : "warning");
+					break;
+				}
+				case "off":
+					state.enabled = false;
+					if (phase.kind === "requested" || phase.kind === "ready") {
+						phase = { kind: "watching" };
+						setToolActive(false);
+					}
+					persist();
+					notify(ctx, "pi-renew off: no automatic rotation in this conversation.");
+					break;
+				case "now": {
+					if (phase.kind === "rotating" || phase.kind === "ready") {
+						notify(ctx, "pi-renew: a rotation is already pending.");
+						return;
+					}
+					if (phase.kind === "requested") {
+						notify(ctx, "pi-renew: already waiting for the checkpoint.");
+						return;
+					}
+					startRequest(true);
+					const message = requestMessage("Rotation requested by the user.");
+					if (ctx.isIdle()) pi.sendMessage(message, { triggerTurn: true });
+					else pi.sendMessage(message, { deliverAs: "steer" });
+					break;
+				}
+				case "threshold": {
+					const value = rest.join("");
+					if (!value || !parseThreshold(value)) {
+						notify(ctx, 'Usage: /renew threshold <value>, for example 500k, 1.2m, 60% or 400000 (minimum 1000 tokens).', "warning");
+						return;
+					}
+					state.threshold = value;
+					persist();
+					const t = threshold(ctx);
+					notify(ctx, t ? `pi-renew threshold ${formatTokens(t.tokens)}${t.capped ? ` (asked ${formatTokens(t.requested)}; capped below native compaction)` : ""}.` : "Threshold saved, but this model's window is too small to rotate safely.");
+					break;
+				}
+				default:
+					notify(ctx, "Usage: /renew [on|off|now|status|threshold <value>]", "warning");
+					return;
+			}
+			updateStatus(ctx);
+		},
+	});
+
+	// ---------------------------------------------------------------- rendering
+
+	pi.registerMessageRenderer<RenewDetails>(MESSAGE_TYPE, (message, options, theme) => {
+		const details = message.details;
+		const label =
+			details?.kind === "kickoff"
+				? `↻ pi-renew: continued from checkpoint (${details.summary})`
+				: details?.kind === "reminder"
+					? `↻ pi-renew: ${details.summary}`
+					: `↻ pi-renew: checkpoint requested · ${details?.summary ?? ""}`;
+		const body = typeof message.content === "string" ? message.content : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+		const text = options.expanded ? `${theme.fg("accent", label)}\n${body}` : theme.fg("dim", label);
+		return new Text(text, options.outputPad, 0);
+	});
+}

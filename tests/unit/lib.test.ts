@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { validateCheckpoint } from "../../lib/checkpoint.ts";
+import { DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
+
+const compaction = { enabled: true, reserveTokens: 16_384 };
+
+test("thresholds accept percentages, k/m suffixes and plain token counts", () => {
+	assert.deepEqual(parseThreshold("70%"), { kind: "percent", fraction: 0.7 });
+	assert.deepEqual(parseThreshold("500k"), { kind: "tokens", tokens: 500_000 });
+	assert.deepEqual(parseThreshold("1.2M"), { kind: "tokens", tokens: 1_200_000 });
+	assert.deepEqual(parseThreshold("400000"), { kind: "tokens", tokens: 400_000 });
+	assert.deepEqual(parseThreshold("400_000"), { kind: "tokens", tokens: 400_000 });
+	for (const bad of ["0%", "100%", "abc", "", "0.7", "500"]) assert.equal(parseThreshold(bad), undefined, bad);
+});
+
+test("500k on a 1M model rotates at 500k", () => {
+	const t = effectiveThreshold({ kind: "tokens", tokens: 500_000 }, 1_000_000, { enabled: true, reserveTokens: 40_000 }, 32_000);
+	assert.deepEqual(t, { tokens: 500_000, requested: 500_000, limit: 928_000, capped: false });
+});
+
+test("500k on a 200k model is capped below native compaction minus headroom", () => {
+	const t = effectiveThreshold({ kind: "tokens", tokens: 500_000 }, 200_000, compaction, 32_000);
+	assert.equal(t?.tokens, 200_000 - 16_384 - 32_000);
+	assert.equal(t?.capped, true);
+});
+
+test("the default 70% leaves room before compaction on a 200k model", () => {
+	const t = effectiveThreshold({ kind: "percent", fraction: 0.7 }, 200_000, compaction, DEFAULTS.headroom);
+	assert.equal(t?.tokens, 140_000);
+	assert.equal(t?.capped, false);
+});
+
+test("disabled compaction only subtracts headroom; tiny windows cannot rotate", () => {
+	assert.equal(effectiveThreshold({ kind: "percent", fraction: 0.99 }, 100_000, { enabled: false, reserveTokens: 16_384 }, 32_000)?.tokens, 68_000);
+	assert.equal(effectiveThreshold({ kind: "percent", fraction: 0.5 }, 40_000, compaction, 32_000), undefined);
+});
+
+test("project config overrides global per key; bad keys are reported and ignored", () => {
+	const dir = mkdtempSync(join(tmpdir(), "renew-config-"));
+	const global = join(dir, "global.json");
+	const project = join(dir, "project.json");
+	writeFileSync(join(dir, "recovery.md"), "Recover from FILE.\n");
+	writeFileSync(global, JSON.stringify({ threshold: "500k", maxRotations: 5, recoveryPromptFile: "recovery.md" }));
+	writeFileSync(project, JSON.stringify({ threshold: "60%", checkpointFiles: ["docs/CHECKPOINT.md"], bogus: 1, headroom: -1 }));
+	const loaded = loadConfig([global, project, join(dir, "missing.json")]);
+	assert.equal(loaded.config.threshold, "60%");
+	assert.equal(loaded.config.maxRotations, 5);
+	assert.equal(loaded.config.recoveryPrompt, "Recover from FILE.");
+	assert.deepEqual(loaded.config.checkpointFiles, ["docs/CHECKPOINT.md"]);
+	assert.equal(loaded.config.headroom, DEFAULTS.headroom);
+	assert.deepEqual(loaded.sources, [global, project]);
+	assert.equal(loaded.errors.length, 2);
+});
+
+test("malformed JSON is an error, not a crash", () => {
+	const dir = mkdtempSync(join(tmpdir(), "renew-config-"));
+	writeFileSync(join(dir, "bad.json"), "{nope");
+	const loaded = loadConfig([join(dir, "bad.json")]);
+	assert.deepEqual(loaded.config, DEFAULTS);
+	assert.equal(loaded.errors.length, 1);
+});
+
+function project() {
+	const cwd = mkdtempSync(join(tmpdir(), "renew-ckpt-"));
+	const note = "N".repeat(250);
+	return { cwd, note };
+}
+
+test("a fresh, listed checkpoint file and a long note are accepted", () => {
+	const { cwd, note } = project();
+	const requestedAt = Date.now();
+	writeFileSync(join(cwd, "CHECKPOINT.md"), "state");
+	const result = validateCheckpoint({ status: "continue", note, files: ["CHECKPOINT.md"] }, { cwd, requestedAt, requiredFiles: ["CHECKPOINT.md"], minNoteChars: 200 });
+	assert.deepEqual(result.errors, []);
+	assert.equal(result.files.length, 1);
+});
+
+test("a stale file, a missing file, an unlisted required file and a short note are all rejected", () => {
+	const { cwd } = project();
+	writeFileSync(join(cwd, "old.md"), "old");
+	const past = new Date(Date.now() - 60_000);
+	utimesSync(join(cwd, "old.md"), past, past);
+	const result = validateCheckpoint(
+		{ status: "continue", note: "too short", files: ["old.md", "nope.md"] },
+		{ cwd, requestedAt: Date.now(), requiredFiles: ["docs/CHECKPOINT.md"], minNoteChars: 200 },
+	);
+	assert.equal(result.errors.length, 4, result.errors.join("\n"));
+	assert.match(result.errors.join("\n"), /not modified after/);
+	assert.match(result.errors.join("\n"), /does not exist/);
+	assert.match(result.errors.join("\n"), /required checkpoint file docs\/CHECKPOINT.md/);
+	assert.match(result.errors.join("\n"), /at least 200/);
+});
+
+test("complete and blocked need only a short note", () => {
+	const { cwd } = project();
+	const result = validateCheckpoint({ status: "complete", note: "All tasks done and verified." }, { cwd, requestedAt: Date.now(), requiredFiles: [], minNoteChars: 200 });
+	assert.deepEqual(result.errors, []);
+});

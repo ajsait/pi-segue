@@ -1,0 +1,28 @@
+{
+  "name": "pi-renew",
+  "version": "0.1.0",
+  "description": "Automatic session rotation for the Pi coding agent: at a context threshold, checkpoint the task, open a fresh conversation and continue.",
+  "keywords": ["pi-package", "pi", "pi-extension", "coding-agent", "context", "session", "handoff"],
+  "license": "MIT",
+  "author": "Alvi Sait",
+  "type": "module",
+  "files": ["index.ts", "lib", "README.md", "CHANGELOG.md", "LICENSE"],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test tests/unit/"
+  },
+  "pi": {
+    "extensions": ["./index.ts"]
+  }
+}

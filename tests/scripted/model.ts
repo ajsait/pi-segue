@@ -1,0 +1,125 @@
+// Test fixture: a scripted local model for driving real Pi through pi-renew rotations.
+// Loaded with -e by tests/scripted/run.py only. No network, no credentials.
+//
+// The "task" is TASK_STEPS steps; step k appends "step-k" to steps.log (so duplicate work is
+// visible) and creates step-k.txt. Reported usage grows with every assistant message in the
+// context, so the rotation threshold is crossed deterministically. Behaviour per scenario
+// (RENEW_SCENARIO): task | ignore | complete | blocked | invalid | loop.
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+type Block = { type: "text"; text: string } | { type: "toolCall"; name: string; arguments: Record<string, unknown> };
+
+const SCENARIO = process.env.RENEW_SCENARIO ?? "task";
+const STEPS = Number(process.env.TASK_STEPS ?? 12);
+const PER_TURN = Number(process.env.TOKENS_PER_TURN ?? 4000);
+
+function textOf(message: any): string {
+	const c = message?.content;
+	if (typeof c === "string") return c;
+	if (!Array.isArray(c)) return "";
+	return c.map((p: any) => (p.type === "text" ? p.text : "")).join("\n");
+}
+
+function decide(messages: any[]): Block[] {
+	const assistants = messages.filter((m) => m.role === "assistant");
+	const lastUser = [...messages].reverse().find((m) => m.role === "user" || m.role === "custom");
+	const lastUserIdx = messages.lastIndexOf(lastUser);
+	const sinceUser = messages.slice(lastUserIdx + 1);
+	const lastUserText = textOf(lastUser);
+	const toolResults = sinceUser.filter((m) => m.role === "toolResult");
+	const lastResult = toolResults.at(-1);
+
+	// Highest completed step visible in this conversation (kickoff checkpoint or own work).
+	let done = 0;
+	for (const m of messages) {
+		for (const match of textOf(m).matchAll(/DONE_THROUGH=(\d+)/g)) done = Math.max(done, Number(match[1]));
+		if (m.role === "assistant") {
+			for (const part of m.content ?? []) {
+				if (part.type === "toolCall" && part.name === "bash") {
+					const s = /echo step-(\d+) >> steps.log/.exec(String(part.arguments?.command ?? ""));
+					if (s) done = Math.max(done, Number(s[1]));
+				}
+			}
+		}
+	}
+
+	const isRequest = lastUserText.startsWith("[pi-renew]") && !lastUserText.includes("<checkpoint");
+	const lastText = textOf(lastResult);
+	if (/Recorded \(|has not requested|rotation cancelled|already saved/.test(lastText)) return [{ type: "text", text: `STOPPED ${lastText.slice(0, 40)}` }];
+	if (isRequest) {
+		if (SCENARIO === "ignore") return [{ type: "text", text: "IGNORING_CHECKPOINT_REQUEST I keep going later." }];
+		if (SCENARIO === "complete" || SCENARIO === "blocked") {
+			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: SCENARIO, note: `Task ${SCENARIO}. DONE_THROUGH=${done}` } }];
+		}
+		const wrote = sinceUser.some((m) => m.role === "assistant" && m.content?.some((p: any) => p.type === "toolCall" && p.name === "write"));
+		const rejected = lastResult?.isError && textOf(lastResult).includes("Checkpoint rejected");
+		if (SCENARIO === "invalid") {
+			// Always claims a checkpoint file it never wrote.
+			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note: "x".repeat(300), files: ["NEVER_WRITTEN.md"] } }];
+		}
+		if (!wrote) {
+			return [{ type: "toolCall", name: "write", arguments: { path: "CHECKPOINT.md", content: `# Checkpoint\nDONE_THROUGH=${done}\nNEXT: step ${done + 1}\n` } }];
+		}
+		if (rejected) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
+		const note = `Objective: complete steps 1..${STEPS} (each appends to steps.log and creates step-k.txt). DONE_THROUGH=${done}. Next action: run step ${done + 1}. Verification: steps.log lists each step once. No pending approvals. Checkpoint file: CHECKPOINT.md. `.padEnd(260, ".");
+		return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note, files: ["CHECKPOINT.md"] } }];
+	}
+
+	if (done >= STEPS) return [{ type: "text", text: `ALL_DONE steps=${STEPS}` }];
+	const k = done + 1;
+	void assistants;
+	return [{ type: "toolCall", name: "bash", arguments: { command: `echo step-${k} >> steps.log && echo ${k} > step-${k}.txt && echo ok-${k}` } }];
+}
+
+export default function (pi: ExtensionAPI): void {
+	pi.registerProvider("renew-test", {
+		baseUrl: "http://127.0.0.1/unused",
+		apiKey: "test-only",
+		api: "openai-completions",
+		models: [
+			{ id: "scripted", name: "Renew scripted", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4_000 },
+		],
+		streamSimple(model, context) {
+			const messages = context.messages as any[];
+			const step = decide(messages);
+			const assistants = messages.filter((m) => m.role === "assistant").length;
+			const input = SCENARIO === "loop" ? 60_000 : 2_000 + PER_TURN * assistants;
+			const stream = createAssistantMessageEventStream();
+			const output: any = {
+				role: "assistant",
+				content: [],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: { input, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: input + 50, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "stop",
+				timestamp: Date.now(),
+			};
+			(async () => {
+				stream.push({ type: "start", partial: output });
+				let n = 0;
+				for (const b of step) {
+					await new Promise((r) => setTimeout(r, 20));
+					const i = output.content.length;
+					if (b.type === "text") {
+						output.content.push({ type: "text", text: b.text });
+						stream.push({ type: "text_start", contentIndex: i, partial: output });
+						stream.push({ type: "text_delta", contentIndex: i, delta: b.text, partial: output });
+						stream.push({ type: "text_end", contentIndex: i, content: b.text, partial: output });
+					} else {
+						const call = { type: "toolCall", id: `call_${Date.now()}_${n++}`, name: b.name, arguments: b.arguments };
+						output.content.push(call);
+						stream.push({ type: "toolcall_start", contentIndex: i, partial: output });
+						stream.push({ type: "toolcall_delta", contentIndex: i, delta: JSON.stringify(b.arguments), partial: output });
+						stream.push({ type: "toolcall_end", contentIndex: i, toolCall: call as any, partial: output });
+					}
+				}
+				output.stopReason = output.content.some((c: any) => c.type === "toolCall") ? "toolUse" : "stop";
+				stream.push({ type: "done", reason: output.stopReason, message: output });
+				stream.end();
+			})();
+			return stream;
+		},
+	});
+}
