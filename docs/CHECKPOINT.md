@@ -1,11 +1,11 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements` (local, unpushed) on top of `main`, public at github.com/ajsait/pi-segue
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 30 scripted RPC
-scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
+MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 30 scripted RPC
+scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -30,7 +30,6 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 - **Failed recovery evidence.** Scripted `kickoff-error`: the recovery run errors in the new session; Pi stays up
   there and "continue" finishes the work with no duplicates. `sendMessage` rejection itself is not reachable
   through documented APIs (`before_agent_start` errors are swallowed; provider/auth failures become error turns).
-
 - **Fixed: user input around a rotation.** Before: a steer sent while `segue_checkpoint` ran, or a follow-up
   queued during the checkpoint turn, ran in a turn with every tool blocked (scripted `steer-start`,
   `followup-write`: 2 blocked calls each); a steer sent as the checkpoint completed was **lost** (`steer-end`).
@@ -72,6 +71,9 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
   would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
 
 ## Next steps (if continuing)
+
+- Push `ajsait/improvements` and open a PR (needs the owner's approval: external action); CI has not run the new
+  scenarios yet. Watch TUI `typing` and the timing-sensitive `steer-*` scenarios on Linux runners.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
