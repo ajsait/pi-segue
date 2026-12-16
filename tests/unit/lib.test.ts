@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { validateCheckpoint } from "../../lib/checkpoint.ts";
-import { DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
+import { compactionSettings, DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
 
 const compaction = { enabled: true, reserveTokens: 16_384 };
 
@@ -32,6 +32,16 @@ test("the default 70% leaves room before compaction on a 200k model", () => {
 	const t = effectiveThreshold({ kind: "percent", fraction: 0.7 }, 200_000, compaction, DEFAULTS.headroom);
 	assert.equal(t?.tokens, 140_000);
 	assert.equal(t?.capped, false);
+});
+
+test("compaction settings follow Pi: model override, then ordinary setting, then 16384; enabled is global", () => {
+	assert.deepEqual(compactionSettings(undefined, "a/b"), { enabled: true, reserveTokens: 16_384 });
+	assert.deepEqual(compactionSettings({ compaction: { reserveTokens: 30_000 } }, "a/b"), { enabled: true, reserveTokens: 30_000 });
+	const settings = { compaction: { enabled: false, reserveTokens: 30_000, modelOverrides: { "a/b/c": { reserveTokens: 400_000 }, "x/y": { keepRecentTokens: 5 } } } };
+	assert.deepEqual(compactionSettings(settings, "a/b/c"), { enabled: false, reserveTokens: 400_000 });
+	assert.deepEqual(compactionSettings(settings, "x/y"), { enabled: false, reserveTokens: 30_000 });
+	// Values Pi would reject don't leak into the threshold maths.
+	assert.deepEqual(compactionSettings({ compaction: { reserveTokens: "big", modelOverrides: { "a/b": { reserveTokens: -1 } } } }, "a/b"), { enabled: true, reserveTokens: 16_384 });
 });
 
 test("disabled compaction only subtracts headroom; tiny windows cannot rotate", () => {

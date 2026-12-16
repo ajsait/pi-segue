@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, publ
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 26 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 27 scripted RPC
 scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -19,7 +19,7 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research 
 
 ## Unreleased slice (branch `improvements`)
 
-Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 12/12 unit tests, 26/26 scripted RPC scenarios (two full runs), 5/5 TUI variants.
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 27/27 scripted RPC scenarios, 5/5 TUI variants. Not yet run in CI (branch not pushed).
 
 - **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
   `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
@@ -46,6 +46,16 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 12/12 unit tests, 26/26 scri
   earlier `.segue.md`) are always freshly modified, so listing them under `updated` proved nothing. Now
   rejected with the reason (rule skipped if the project is inside the session directory). Unit tests; scripted
   `session-file` fails without the fix (accepted), passes with it (rejected, corrected checkpoint rotates).
+- **Compaction settings lookup moved to `lib/config.ts`** (`compactionSettings`), checked against Pi's
+  docs/compaction.md: model override → ordinary → 16384, `enabled` global; invalid values fall back. Unit
+  tests; scripted `override` (per-model 60k reserve caps 95% at 8k and rotates). The default threshold
+  fallback now uses `DEFAULTS.threshold` instead of a second literal.
+- **Decided, not changed:** the kickoff keeps embedding the full checkpoint (no tool call needed to start;
+  size bounded by the note cap and the loop guard; no evidence of harm). No state-machine rewrite: phases are
+  covered by real-Pi scenarios and a rewrite adds risk without a demonstrated need.
+- **Open risk (not built):** a user steer during checkpointing could lead a model to follow the user and
+  never call `segue_checkpoint` (reminders only come when it stops). Seen only with the scripted model; needs
+  a live check before any mechanism.
 - Harness: the scripted model keeps a checkpoint request pending across user messages (as a real model
   would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
 
@@ -108,5 +118,6 @@ made "blocked if anything awaits the user" explicit.
 - Checkpoint content quality is model-dependent (Haiku once wrote "skipped per user approval" for an unapproved
   milestone while correctly not doing it).
 - Each rotation re-sends system prompt + skills + project instructions (~12k tokens in the user's setup).
-- Not tested on Linux/Windows or other providers; uses only documented Pi APIs.
+- Linux: scripted and TUI suites run in CI (ubuntu, Pi 1.10.0 and latest; Orca TUI variants skip there).
+  Not tested on Windows or with providers other than Anthropic (live) and the scripted model.
 - Depends on Pi 1.10.0 extension API semantics (`turn_end` boundary results, `agent_settled` deferral).

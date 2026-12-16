@@ -524,6 +524,19 @@ def scenario_capped(run):
     return "95% capped below compaction; rotated, never compacted"
 
 
+
+def scenario_override(run):
+    """Pi's per-model compaction.reserveTokens override moves the cap (100k window - 60k - 32k headroom = 8k)."""
+    run.prompt("/segue on")
+    expect(run.wait_notification("pi-segue on"), f"no response to /segue on: {run.notifications}")
+    expect(any("rotates at 8k" in n and "capped" in n for n in run.notifications), f"cap ignores the model override: {run.notifications}")
+    run.prompt("Do the task: steps 1 to 6.")
+    run.wait_quiet(4)
+    expect(len(run.session_files()) >= 2, "no rotation at the overridden cap")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
+    return "model override honoured: capped at 8k, rotated"
+
+
 SCENARIOS = {
     "auto": (scenario_auto, {"steps": 24}),
     "manual": (scenario_manual, {"steps": 3, "config": {"threshold": "90k"}}),
@@ -550,6 +563,7 @@ SCENARIOS = {
     "resume-old": (scenario_resume_old, {"steps": 6}),
     "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),
+    "override": (scenario_override, {"steps": 6, "config": {"threshold": "95%"}, "settings": {"compaction": {"reserveTokens": 16384, "modelOverrides": {"segue-test/scripted": {"reserveTokens": 60000}}}}}),
     "capped": (scenario_capped, {"steps": 16, "config": {"threshold": "95%"}, "env": {"TOKENS_PER_TURN": "6000"}}),
 }
 

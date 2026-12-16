@@ -126,6 +126,22 @@ export function parseThreshold(raw: string): Threshold | undefined {
 	return tokens >= 1_000 ? { kind: "tokens", tokens } : undefined;
 }
 
+/** Pi's built-in compaction.reserveTokens default (docs/compaction.md). */
+const PI_RESERVE_TOKENS = 16_384;
+
+/**
+ * Pi's auto-compaction settings for a model ("provider/modelId"), resolved as Pi documents it:
+ * the model override, then the ordinary setting, then the built-in default; `enabled` is global.
+ * Values Pi would reject fall back instead of feeding the threshold maths.
+ */
+export function compactionSettings(settings: unknown, modelKey: string): { enabled: boolean; reserveTokens: number } {
+	const compaction = (settings as { compaction?: Record<string, unknown> } | undefined)?.compaction ?? {};
+	const valid = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+	const override = (compaction.modelOverrides as Record<string, { reserveTokens?: unknown }> | undefined)?.[modelKey]?.reserveTokens;
+	const reserveTokens = valid(override) ? override : valid(compaction.reserveTokens) ? compaction.reserveTokens : PI_RESERVE_TOKENS;
+	return { enabled: compaction.enabled !== false, reserveTokens };
+}
+
 export interface EffectiveThreshold {
 	/** Rotation starts when context tokens reach this value. */
 	tokens: number;

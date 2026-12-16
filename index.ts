@@ -36,7 +36,7 @@ import {
 	type CheckpointStatus,
 	type ProjectFacts,
 } from "./lib/checkpoint.ts";
-import { effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
+import { compactionSettings, DEFAULTS, effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
 import { buildCheckpointRequest, buildKickoff, buildReminder } from "./lib/prompts.ts";
 
 const TOOL = "segue_checkpoint";
@@ -113,14 +113,9 @@ export default function piSegue(pi: ExtensionAPI): void {
 	}
 
 	function threshold(ctx: ExtensionContext) {
-		const parsed = parseThreshold(state.threshold ?? loaded.config.threshold) ?? parseThreshold("70%")!;
+		const parsed = parseThreshold(state.threshold ?? loaded.config.threshold) ?? parseThreshold(DEFAULTS.threshold)!;
 		const window = ctx.getContextUsage()?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-		const settings = pi.getSettings() as { compaction?: { enabled?: boolean; reserveTokens?: number; modelOverrides?: Record<string, { reserveTokens?: number }> } };
-		const key = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
-		const compaction = {
-			enabled: settings.compaction?.enabled ?? true,
-			reserveTokens: settings.compaction?.modelOverrides?.[key]?.reserveTokens ?? settings.compaction?.reserveTokens ?? 16_384,
-		};
+		const compaction = compactionSettings(pi.getSettings(), ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
 		return effectiveThreshold(parsed, window, compaction, loaded.config.headroom);
 	}
 
