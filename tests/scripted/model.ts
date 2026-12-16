@@ -117,7 +117,13 @@ function decide(messages: any[]): Block[] | "fail" {
 
 export default function (pi: ExtensionAPI): void {
 	// Simulates another extension refusing session replacement (SEGUE_CANCEL_SWITCH=1).
-	if (process.env.SEGUE_CANCEL_SWITCH === "1") pi.on("session_before_switch", () => ({ cancel: true }));
+	// SEGUE_CANCEL_DELAY_MS makes it think first, so input can arrive while the switch is pending.
+	if (process.env.SEGUE_CANCEL_SWITCH === "1") {
+		pi.on("session_before_switch", async () => {
+			await new Promise((r) => setTimeout(r, Number(process.env.SEGUE_CANCEL_DELAY_MS ?? 0)));
+			return { cancel: true };
+		});
+	}
 	pi.registerProvider("segue-test", {
 		baseUrl: "http://127.0.0.1/unused",
 		apiKey: "test-only",

@@ -428,7 +428,7 @@ def scenario_kickoff_error(run):
     return f"recovery run failed, Pi stayed in the new session, continue finished the work ({len(files) - 1} rotations)"
 
 
-def queued_input(when, behavior, rotates=True):
+def queued_input(when, behavior, rotates=True, must_hold=False):
     """The user sends a message around the checkpoint (when: start | end of segue_checkpoint, or
     write = during the checkpoint turn). It must reach a conversation that can act on it: never a
     turn whose tools are all blocked, and never lost."""
@@ -440,7 +440,7 @@ def queued_input(when, behavior, rotates=True):
         def on_event(ev):
             if not state["sent"] and ev.get("type") == event and ev.get("toolName") == tool:
                 state["sent"] = True
-                run.prompt("USER_NOTE please also keep going", behavior)
+                run.send({"type": "prompt", "id": "note", "message": "USER_NOTE please also keep going", "streamingBehavior": behavior})
 
         run.on_event = on_event
         run.prompt("/segue on")
@@ -459,7 +459,12 @@ def queued_input(when, behavior, rotates=True):
                  if e.get("type") == "message" and e["message"].get("role") == "user" and "USER_NOTE" in run.text_of([e])]
         expect(len(users) == 1, f"USER_NOTE delivered {len(users)} times ({run.notifications})")
         expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
-        return f"{behavior} at {when}: delivered once in session {users[0][0] + 1}, no blocked turn, steps once each"
+        held = any(ev.get("type") == "response" and ev.get("id") == "note" and (ev.get("data") or {}).get("disposition") == "handled" for ev in run.events)
+        if must_hold:
+            expect(held, "the message was not held by pi-segue (timing): this scenario does not test what it claims")
+        if held and rotates:
+            expect(any("sent your message" in n for n in run.notifications), f"held, but no notice in the new conversation: {run.notifications}")
+        return f"{behavior} at {when}: delivered once in session {users[0][0] + 1}{' (held by pi-segue)' if held else ''}, no blocked turn, steps once each"
     return scenario
 
 
@@ -630,7 +635,7 @@ SCENARIOS = {
     "steer-start": (queued_input("start", "steer"), {"steps": 8}),
     "followup-write": (queued_input("write", "followUp"), {"steps": 8}),
     "steer-write": (queued_input("write", "steer"), {"steps": 8}),
-    "steer-cancelled": (queued_input("end", "steer", rotates=False), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
+    "steer-cancelled": (queued_input("end", "steer", rotates=False, must_hold=True), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1", "SEGUE_CANCEL_DELAY_MS": "1500"}}),
     "follow-user": (scenario_follow_user, {"scenario": "follow-user", "steps": 16}),
     "busy": (scenario_busy, {"scenario": "busy", "steps": 24}),
     "busy-forever": (scenario_busy_forever, {"scenario": "busy-forever", "steps": 30}),

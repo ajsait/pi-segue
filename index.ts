@@ -531,6 +531,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 							// A real user message (not part of the kickoff), so it carries the user's authority.
 							void next
 								.sendUserMessage(heldContent(userInput), { deliverAs: "steer", expandPromptTemplates: true })
+								.then(() => notify(next, `pi-segue: sent your message${userInput.length > 1 ? "s" : ""} from during the rotation to this conversation.`))
 								.catch((error: unknown) => notify(next, `pi-segue: could not deliver your message to the new conversation (${error instanceof Error ? error.message : String(error)}); please send it again.`, "error"));
 						}
 					} catch (error) {

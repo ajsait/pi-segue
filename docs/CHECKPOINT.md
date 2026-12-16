@@ -63,6 +63,11 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
   reminder comes every 5 turns; 3 ignored reminders abandon the rotation (paused). Next run: 3/3 rotated,
   checkpoint 3–5 turns after the steer, the user's note recorded in every checkpoint. Scripted: `follow-user`
   (13 → 3 turns), `busy` (21 → 7), `busy-forever` (abandoned after 3 reminders, work continues), all red first.
+- **Correction:** `steer-cancelled` as first written never exercised the hold (the cancel won the race and
+  the message arrived after the pause, a plain prompt). The cancelling test extension now waits 1.5 s and the
+  scenario requires Pi's `disposition: handled` for the message: held, then released to the current
+  session, 3/3. Input delivered after a switch now shows a notice in the new conversation (the old one's
+  notice was lost mid-switch); `steer-end` asserts it whenever the message was held (3/3 runs held).
 - Harness: the scripted model keeps a checkpoint request pending across user messages (as a real model
   would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
 
