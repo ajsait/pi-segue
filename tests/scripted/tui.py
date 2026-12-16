@@ -138,7 +138,8 @@ def run_variant(name):
             raise Failure("kickoff line not rendered")
         if "↻ 20k" not in screen:
             raise Failure("footer status not visible")
-        if "Do the task: steps 1 to 24." in screen:
+        # The footer shows the session name ("<first prompt> · segue N"); only the chat area counts.
+        if any("Do the task: steps 1 to 24." in line and "· segue" not in line for line in screen.splitlines()):
             raise Failure("the original prompt is still on screen: the view was not replaced by a fresh session")
         return name, True, f"{len(files) - 1} rotations in TUI, 24 steps once each ({time.time() - start:.0f}s)"
     except Exception as error:
