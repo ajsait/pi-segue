@@ -1,11 +1,11 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements` (PR #2) on top of `main`, public at github.com/ajsait/pi-segue
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 17 scripted RPC
-scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
+MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 30 scripted RPC
+scenarios, 5 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -17,7 +17,63 @@ scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research 
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
+## Unreleased slice (branch `improvements`)
+
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scripted RPC scenarios (two full runs), 5/5 TUI variants, 9 live Haiku probe trials. CI (ubuntu, Pi 1.10.0 and latest) green on PR #2: all 30 scripted scenarios and TUI `plain`, `lull`, `typing` pass on both; `steer-end` and `steer-cancelled` went through the hold there too; Orca TUI variants skip (no Orca extensions on runners).
+
+- **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
+  `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
+  waiting"). Reproduced with scripted `error` (red), fixed in `agent_settled`, green.
+- **Loop guard widened.** A recovered session crossing the threshold within its first 3 turns now pauses
+  (was: first turn only). Scripted `loop-late` (fresh sessions start at 17k of a 20k threshold) rotated 4 times
+  for 12 steps before the fix; now 1 rotation, then paused, work continues.
+- **Failed recovery evidence.** Scripted `kickoff-error`: the recovery run errors in the new session; Pi stays up
+  there and "continue" finishes the work with no duplicates. `sendMessage` rejection itself is not reachable
+  through documented APIs (`before_agent_start` errors are swallowed; provider/auth failures become error turns).
+- **Fixed: user input around a rotation.** Before: a steer sent while `segue_checkpoint` ran, or a follow-up
+  queued during the checkpoint turn, ran in a turn with every tool blocked (scripted `steer-start`,
+  `followup-write`: 2 blocked calls each); a steer sent as the checkpoint completed was **lost** (`steer-end`).
+  Now input after the checkpoint is held (`input` event) and sent to the new session as a user message; an
+  already-queued message postpones the rotation (new `postponed` phase) and the checkpoint is re-requested.
+  A first fix took the held input before `newSession()` and still lost `steer-end` (input arrives during the
+  switch; RPC showed `disposition: handled`); it is now taken inside `withSession`. `steer-cancelled`: held
+  input reaches the current session when the switch is cancelled. `/segue off` cancels a pending rotation.
+  TUI `typing`: 4 messages typed into the real editor during 4 rotations, each delivered once, none blocked.
+  All 4 landed while checkpointing: the post-checkpoint window is milliseconds, so the hold path itself is
+  proven over RPC only.
+- **Validation: Pi's own files aren't checkpoint evidence.** Files in the session directory (session `.jsonl`,
+  earlier `.segue.md`) are always freshly modified, so listing them under `updated` proved nothing. Now
+  rejected with the reason (rule skipped if the project is inside the session directory). Unit tests; scripted
+  `session-file` fails without the fix (accepted), passes with it (rejected, corrected checkpoint rotates).
+- **Compaction settings lookup moved to `lib/config.ts`** (`compactionSettings`), checked against Pi's
+  docs/compaction.md: model override → ordinary → 16384, `enabled` global; invalid values fall back. Unit
+  tests; scripted `override` (per-model 60k reserve caps 95% at 8k and rotates). The default threshold
+  fallback now uses `DEFAULTS.threshold` instead of a second literal.
+- **Decided, not changed:** the kickoff keeps embedding the full checkpoint (no tool call needed to start;
+  size bounded by the note cap and the loop guard; no evidence of harm). No state-machine rewrite: phases are
+  covered by real-Pi scenarios and a rewrite adds risk without a demonstrated need.
+- **Fixed (found live): agents working on through the checkpoint request.** `tests/live/steer_probe.py`
+  (Haiku 4.5 low, RPC, user's login, no other extensions, /tmp dirs, threshold 12k) steers "… Carry on." in
+  right after the request. Before: 1 of 3 trials dropped the checkpoint and finished the whole task (53 turns,
+  context 12.8k → 60k) before a settle reminder. Fix 1: a user message during checkpointing gets a short
+  "doesn't cancel the rotation" note at the next turn end. Next run: 3/3 checkpointed within 1–4 turns, but one
+  steer landed after the checkpoint (postponed path) and Haiku ignored the re-request for five milestones.
+  Fix 2: the re-request says the message doesn't cancel the rotation, and while a checkpoint is requested a
+  reminder comes every 5 turns; 3 ignored reminders abandon the rotation (paused). Next run: 3/3 rotated,
+  checkpoint 3–5 turns after the steer, the user's note recorded in every checkpoint. Scripted: `follow-user`
+  (13 → 3 turns), `busy` (21 → 7), `busy-forever` (abandoned after 3 reminders, work continues), all red first.
+- **Correction:** `steer-cancelled` as first written never exercised the hold (the cancel won the race and
+  the message arrived after the pause, a plain prompt). The cancelling test extension now waits 1.5 s and the
+  scenario requires Pi's `disposition: handled` for the message: held, then released to the current
+  session, 3/3. Input delivered after a switch now shows a notice in the new conversation (the old one's
+  notice was lost mid-switch); `steer-end` asserts it whenever the message was held (3/3 runs held).
+- Harness: the scripted model keeps a checkpoint request pending across user messages (as a real model
+  would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
+
 ## Next steps (if continuing)
+
+- PR #2 (https://github.com/ajsait/pi-segue/pull/2) awaits code-owner review and merge by @ajsait. A release
+  (version bump, CHANGELOG section, tag) is a separate decision.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 
@@ -40,19 +96,19 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 8 | Uncommitted changes preserved | PASS | live checkpoints record `git status` (e.g. ` M src/textkit.js`); run 5: M6 uncommitted at rotation, committed by the new session |
 | 9 | Effective configuration preserved | PASS | live: settings default is Opus, new sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
 | 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
-| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing` |
-| 12 | Failed recovery handling | PARTIAL | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop` (fresh session unusable → paused). Kickoff-send failure path is coded (notify, never throws) but not forced in a test |
-| 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run |
+| 11 | Failed checkpoint handling | PASS | scripted `busy`, `busy-forever` (agent works on through the request → reminded every 5 turns, abandoned after 3), `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing`, `session-file` (Pi session file listed as evidence → rejected), `error` (provider error in the checkpoint turn → paused, `/segue now` rotates) |
+| 12 | Failed recovery handling | PASS | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop`, `loop-late` (fresh session too close to the threshold → paused); `kickoff-error` (recovery run fails → Pi stays in the new session, "continue" resumes, no duplicates). The `sendMessage` rejection branch stays untested: not reachable through documented APIs |
+| 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run; user input during a rotation is delivered once and never to a blocked turn (scripted `steer-*`, `followup-write`, TUI `typing`) |
 | 14 | Pending approval preserved | PASS | live run 3: `blocked`, no rotation, M6 never started; live run 4: approval constraint (only in the prompt) carried through 4 checkpoints, M6 never started; run 5: approval given → recorded in checkpoint |
 | 15 | Completed-task detection | PASS | scripted `complete`, `manual`; live run 2 (`complete` at the second crossing → no rotation) |
 | 16 | No duplicate execution | PASS | steps.log exactly once per step in every scripted/TUI scenario; rotation token makes stale dispatches no-ops |
-| 17 | No infinite rotation loops | PASS | scripted `loop`, `max` |
+| 17 | No infinite rotation loops | PASS | scripted `loop`, `loop-late`, `max` |
 | 18 | Native compaction compatibility | PASS | scripted `compaction` (Pi auto-compacts after a one-turn spike; rotation still happens; steps once), `capped` (95% capped below compaction → rotates, never compacts); unit tests for the cap |
 | 19 | Lull and Orca compatibility | PASS | TUI `lull`, `orca`, `orca+lull`; live runs with Lull + Orca's status/prefill/title extensions; Orca's agent record follows the newest session |
 | 20 | Without Lull/Orca | PASS | TUI `plain`; all RPC scenarios run with `--no-extensions` |
 | 21 | Ordinary project | PASS | live run 2 (no checkpoint mechanism); scripted default |
 | 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/segue.json`); scripted `project-file` |
-| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 17 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
+| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 30 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
 | 24 | Real task across sessions | PASS | textkit (8 milestones, tests, commits) in live runs 1–5 |
 | 25 | Comparison | PASS | docs/research.md; `viniciusps2/pi-renew` explicit path run on Pi 1.10.0 |
 
@@ -76,5 +132,6 @@ made "blocked if anything awaits the user" explicit.
 - Checkpoint content quality is model-dependent (Haiku once wrote "skipped per user approval" for an unapproved
   milestone while correctly not doing it).
 - Each rotation re-sends system prompt + skills + project instructions (~12k tokens in the user's setup).
-- Not tested on Linux/Windows or other providers; uses only documented Pi APIs.
+- Linux: scripted and TUI suites run in CI (ubuntu, Pi 1.10.0 and latest; Orca TUI variants skip there).
+  Not tested on Windows or with providers other than Anthropic (live) and the scripted model.
 - Depends on Pi 1.10.0 extension API semantics (`turn_end` boundary results, `agent_settled` deferral).

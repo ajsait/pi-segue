@@ -17,7 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { StringEnum } from "@earendil-works/pi-ai";
+import { StringEnum, type ImageContent, type TextContent } from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
@@ -36,8 +36,8 @@ import {
 	type CheckpointStatus,
 	type ProjectFacts,
 } from "./lib/checkpoint.ts";
-import { effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
-import { buildCheckpointRequest, buildKickoff, buildReminder } from "./lib/prompts.ts";
+import { compactionSettings, DEFAULTS, effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
+import { buildCheckpointRequest, buildKickoff, buildReminder, buildUserInterjection } from "./lib/prompts.ts";
 
 const TOOL = "segue_checkpoint";
 const MESSAGE_TYPE = "pi-segue";
@@ -48,6 +48,12 @@ const STATUS_KEY = "pi-segue";
 const MAX_REMINDERS = 2;
 /** Rejected segue_checkpoint calls before the rotation is abandoned. */
 const MAX_INVALID_CHECKPOINTS = 3;
+/** While a checkpoint is requested, remind the agent every this many turns (models were seen working on through the request). */
+const TURNS_PER_NUDGE = 5;
+/** Ignored mid-run reminders before the rotation is abandoned. */
+const MAX_NUDGES = 3;
+/** A recovered conversation that reaches the threshold within this many turns would rotate without real progress. */
+const MIN_TURNS_AFTER_ROTATION = 3;
 
 /** Persisted per session (custom entry) and carried into the replacement session. */
 interface ChainState {
@@ -73,10 +79,15 @@ interface Carry {
 
 type Phase =
 	| { kind: "watching" }
-	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number }
-	| { kind: "ready"; kickoff: string; checkpointPath?: string }
-	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string }
+	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number; userSpoke?: boolean; turns: number; nudges: number }
+	| { kind: "ready"; kickoff: string; checkpointPath?: string; manual: boolean }
+	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string; manual: boolean }
+	/** A user message arrived after the checkpoint: let the agent handle it, then checkpoint again. */
+	| { kind: "postponed"; manual: boolean }
 	| { kind: "paused"; reason: string };
+
+/** User input submitted while a rotation is pending, delivered to the next conversation. */
+type HeldInput = { text: string; images?: ImageContent[] };
 
 type SegueDetails = { kind: "request" | "reminder" | "kickoff"; summary: string };
 
@@ -85,8 +96,11 @@ export default function piSegue(pi: ExtensionAPI): void {
 	let phase: Phase = { kind: "watching" };
 	let loaded: LoadedConfig = loadConfig([]);
 	let turnsThisSession = 0;
-	let recovering = false;
+	let recovered = false;
+	/** Context tokens at the first turn of a recovered conversation. */
+	let recoveredBase: number | undefined;
 	let lastCheckpointPath: string | undefined;
+	let held: HeldInput[] = [];
 
 	function newChain(): ChainState {
 		return { enabled: false, rotations: 0, chainId: randomUUID() };
@@ -103,21 +117,16 @@ export default function piSegue(pi: ExtensionAPI): void {
 	}
 
 	function threshold(ctx: ExtensionContext) {
-		const parsed = parseThreshold(state.threshold ?? loaded.config.threshold) ?? parseThreshold("70%")!;
+		const parsed = parseThreshold(state.threshold ?? loaded.config.threshold) ?? parseThreshold(DEFAULTS.threshold)!;
 		const window = ctx.getContextUsage()?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-		const settings = pi.getSettings() as { compaction?: { enabled?: boolean; reserveTokens?: number; modelOverrides?: Record<string, { reserveTokens?: number }> } };
-		const key = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
-		const compaction = {
-			enabled: settings.compaction?.enabled ?? true,
-			reserveTokens: settings.compaction?.modelOverrides?.[key]?.reserveTokens ?? settings.compaction?.reserveTokens ?? 16_384,
-		};
+		const compaction = compactionSettings(pi.getSettings(), ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
 		return effectiveThreshold(parsed, window, compaction, loaded.config.headroom);
 	}
 
 	function updateStatus(ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
 		let text: string | undefined;
-		if (phase.kind === "requested") text = "↻ checkpointing";
+		if (phase.kind === "requested" || phase.kind === "postponed") text = "↻ checkpointing";
 		else if (phase.kind === "ready" || phase.kind === "rotating") text = "↻ rotating";
 		else if (state.enabled && phase.kind === "paused") text = "↻ paused";
 		else if (state.enabled) {
@@ -151,6 +160,25 @@ export default function piSegue(pi: ExtensionAPI): void {
 		setToolActive(false);
 		notify(ctx, `pi-segue: ${reason}`, level);
 		updateStatus(ctx);
+		releaseHeld(ctx);
+	}
+
+	function heldContent(items: HeldInput[]): string | (TextContent | ImageContent)[] {
+		const text = items.map((item) => item.text).join("\n\n");
+		const images = items.flatMap((item) => item.images ?? []);
+		return images.length ? [{ type: "text", text }, ...images] : text;
+	}
+
+	/** The rotation is not happening after all: deliver held input to this conversation. */
+	function releaseHeld(ctx: ExtensionContext): void {
+		if (!held.length) return;
+		const content = heldContent(held);
+		held = [];
+		try {
+			pi.sendUserMessage(content, ctx.isIdle() ? { expandPromptTemplates: true } : { deliverAs: "followUp", expandPromptTemplates: true });
+		} catch (error) {
+			notify(ctx, `pi-segue: could not deliver your queued message (${error instanceof Error ? error.message : String(error)}); please send it again.`, "error");
+		}
 	}
 
 	function requestMessage(reason: string) {
@@ -164,7 +192,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	}
 
 	function startRequest(manual: boolean): void {
-		phase = { kind: "requested", at: Date.now(), manual, reminders: 0, invalid: 0 };
+		phase = { kind: "requested", at: Date.now(), manual, reminders: 0, invalid: 0, turns: 0, nudges: 0 };
 		setToolActive(true);
 	}
 
@@ -192,7 +220,8 @@ export default function piSegue(pi: ExtensionAPI): void {
 		reloadConfig(ctx);
 		phase = { kind: "watching" };
 		turnsThisSession = 0;
-		recovering = false;
+		recovered = false;
+		recoveredBase = undefined;
 		lastCheckpointPath = undefined;
 		setToolActive(false);
 		for (const error of loaded.errors) notify(ctx, `pi-segue config: ${error}`, "warning");
@@ -213,7 +242,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	async function adoptCarry(carry: Carry, ctx: ExtensionContext): Promise<void> {
 		state = { ...carry.state, rotations: carry.state.rotations + 1, rotatedOut: undefined };
 		persist();
-		recovering = true;
+		recovered = true;
 		lastCheckpointPath = carry.checkpointPath;
 		// newSession() starts from the settings default model; restore what the chain was using.
 		if (carry.model && (ctx.model?.provider !== carry.model.provider || ctx.model?.id !== carry.model.id)) {
@@ -240,20 +269,49 @@ export default function piSegue(pi: ExtensionAPI): void {
 
 	pi.on("turn_end", (event, ctx) => {
 		turnsThisSession++;
+		if (phase.kind === "postponed" && event.outcome === "completed") {
+			// The agent has seen the user's late message; checkpoint again with it in mind.
+			startRequest(phase.manual);
+			updateStatus(ctx);
+			const reason = "Rotation resumed: the previous checkpoint was made before the user's latest message. That message doesn't cancel the rotation: take it into account and include it in the checkpoint note if it affects the remaining work.";
+			return { entries: [...event.entries, { type: "custom_message" as const, ...requestMessage(reason) }], continue: true };
+		}
+		if (phase.kind === "requested" && event.outcome === "completed") {
+			phase.turns++;
+			let content: string | undefined;
+			let summary = "";
+			if (phase.userSpoke) {
+				phase.userSpoke = false;
+				content = buildUserInterjection();
+				summary = "the rotation continues after your message";
+			} else if (phase.turns % TURNS_PER_NUDGE === 0) {
+				if (phase.nudges >= MAX_NUDGES) {
+					pause(ctx, `the agent kept working for ${phase.turns} turns without checkpointing; rotation cancelled. Run /segue now to retry.`, "error");
+					return;
+				}
+				phase.nudges++;
+				const c = loaded.config;
+				content = buildReminder({ requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars, attempt: phase.reminders + phase.nudges });
+				summary = `checkpoint reminder after ${phase.turns} turns`;
+			}
+			if (!content) return;
+			return {
+				entries: [...event.entries, { type: "custom_message" as const, customType: MESSAGE_TYPE, content, display: true, details: { kind: "reminder", summary } satisfies SegueDetails }],
+				continue: true,
+			};
+		}
 		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
 		const tokens = ctx.getContextUsage()?.tokens;
 		const t = threshold(ctx);
-		if (tokens == null || !t || tokens < t.tokens) {
-			recovering = false;
+		if (recovered && recoveredBase === undefined && tokens != null) recoveredBase = tokens;
+		if (tokens == null || !t || tokens < t.tokens) return;
+		if (recovered && turnsThisSession <= MIN_TURNS_AFTER_ROTATION) {
+			// The fresh conversation starts so close to the threshold that rotating again would make
+			// little or no progress. Leave it to the user (native compaction still protects the window).
+			const start = recoveredBase != null ? `; it started at ${formatTokens(recoveredBase)}` : "";
+			pause(ctx, `context reached ${formatTokens(tokens)} only ${turnsThisSession} turn(s) after a rotation (threshold ${formatTokens(t.tokens)}${start}); automatic rotation paused to avoid a loop. Lower the instructions/checkpoint size or raise the threshold.`, "error");
 			return;
 		}
-		if (recovering && turnsThisSession <= 1) {
-			// The fresh conversation is over the threshold before doing any work: rotating again
-			// would loop. Leave it to the user (native compaction still protects the window).
-			pause(ctx, `context is already ${formatTokens(tokens)} right after a rotation (threshold ${formatTokens(t.tokens)}); automatic rotation paused to avoid a loop. Lower the instructions/checkpoint size or raise the threshold.`, "error");
-			return;
-		}
-		recovering = false;
 		if (state.rotations >= loaded.config.maxRotations) {
 			pause(ctx, `reached maxRotations (${loaded.config.maxRotations}); automatic rotation paused. Native compaction remains active.`);
 			return;
@@ -283,16 +341,48 @@ export default function piSegue(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_settled", (event, ctx) => {
-		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready")) {
+		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready" || phase.kind === "postponed")) {
 			pause(ctx, "rotation cancelled because the run was interrupted. Run /segue now to retry.", "info");
+			return;
+		}
+		// Still waiting at settle means the run ended without our continuation (a provider error,
+		// for example): agent_before_settle only sees completed runs. Don't stay stuck waiting.
+		if (phase.kind === "requested" || phase.kind === "postponed") {
+			pause(ctx, "rotation cancelled because the run failed before a checkpoint was saved. Run /segue now to retry.", "error");
 			return;
 		}
 		if (phase.kind !== "ready") return;
 		const token = randomUUID();
-		phase = { kind: "rotating", token, kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+		phase = { kind: "rotating", token, kickoff: phase.kickoff, checkpointPath: phase.checkpointPath, manual: phase.manual };
 		updateStatus(ctx);
 		// Deferred by Pi until all agent_settled handlers finish; runs as a command (ADR-0002).
 		pi.sendUserMessage(`/segue __rotate ${token}`, { expandPromptTemplates: true });
+	});
+
+	// User input submitted while a rotation is pending would otherwise land in a turn whose tools are
+	// blocked, or be dropped by the session replacement: hold it for the next conversation.
+	pi.on("input", (event, ctx) => {
+		if (phase.kind !== "ready" && phase.kind !== "rotating") return;
+		held.push({ text: event.text, images: event.images });
+		notify(ctx, "pi-segue: the session is rotating; your message will be sent in the new conversation.");
+		return { action: "handled" as const };
+	});
+
+	// A user message Pi had already queued (a follow-up, or a steer sent while the checkpoint tool
+	// ran) arrives after the checkpoint: the checkpoint is stale. Let the agent handle the message
+	// with its tools, then checkpoint again at the next turn end.
+	pi.on("message_end", (event, ctx) => {
+		if (event.message.role !== "user") return;
+		if (phase.kind === "requested") {
+			// Remind at the end of this turn that the rotation still stands (see buildUserInterjection).
+			phase.userSpoke = true;
+			return;
+		}
+		if (phase.kind !== "ready") return;
+		phase = { kind: "postponed", manual: phase.manual };
+		notify(ctx, "pi-segue: a message arrived after the checkpoint; the agent handles it first, then checkpoints again.");
+		updateStatus(ctx);
+		releaseHeld(ctx);
 	});
 
 	// Once a checkpoint is saved, nothing may change the project before the rotation.
@@ -327,7 +417,14 @@ export default function piSegue(pi: ExtensionAPI): void {
 			}
 			const input: CheckpointInput = { status: params.status as CheckpointStatus, note: params.note, updated: params.updated, references: params.references };
 			const c = loaded.config;
-			const { errors, files, references } = validateCheckpoint(input, { cwd: ctx.cwd, requestedAt: phase.at, requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars });
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			const { errors, files, references } = validateCheckpoint(input, {
+				cwd: ctx.cwd,
+				requestedAt: phase.at,
+				requiredFiles: c.checkpointFiles,
+				minNoteChars: c.minNoteChars,
+				sessionDir: sessionFile ? dirname(sessionFile) : undefined,
+			});
 			if (errors.length) {
 				phase.invalid++;
 				if (phase.invalid >= MAX_INVALID_CHECKPOINTS) {
@@ -337,7 +434,6 @@ export default function piSegue(pi: ExtensionAPI): void {
 				throw new Error(`Checkpoint rejected: ${errors.join(" ")} Fix this and call segue_checkpoint again.`);
 			}
 
-			const sessionFile = ctx.sessionManager.getSessionFile();
 			const document = renderCheckpointDocument({
 				input,
 				files,
@@ -373,7 +469,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 			}
 
 			const kickoff = buildKickoff(c.recoveryPrompt, { path, document });
-			phase = { kind: "ready", kickoff, checkpointPath: path };
+			phase = { kind: "ready", kickoff, checkpointPath: path, manual: phase.manual };
 			setToolActive(false);
 			updateStatus(ctx);
 			return {
@@ -391,7 +487,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 		await ctx.waitForIdle();
 		if (ctx.hasPendingMessages()) {
 			// The user queued input; let it run and retry at the next settle.
-			phase = { kind: "ready", kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+			phase = { kind: "ready", kickoff: phase.kickoff, checkpointPath: phase.checkpointPath, manual: phase.manual };
 			return;
 		}
 		const { kickoff, checkpointPath } = phase;
@@ -427,6 +523,17 @@ export default function piSegue(pi: ExtensionAPI): void {
 						const failed = (error: unknown) => notify(next, `pi-segue: recovery prompt failed: ${error instanceof Error ? error.message : String(error)}. The checkpoint is at ${checkpointPath ?? "the previous session"}.`, "error");
 						if (next.mode === "print") await sent.catch(failed);
 						else void sent.catch(failed);
+						// Taken here, not before newSession(): input can still arrive (and be held) while the
+						// session is being replaced.
+						const userInput = held;
+						held = [];
+						if (userInput.length) {
+							// A real user message (not part of the kickoff), so it carries the user's authority.
+							void next
+								.sendUserMessage(heldContent(userInput), { deliverAs: "steer", expandPromptTemplates: true })
+								.then(() => notify(next, `pi-segue: sent your message${userInput.length > 1 ? "s" : ""} from during the rotation to this conversation.`))
+								.catch((error: unknown) => notify(next, `pi-segue: could not deliver your message to the new conversation (${error instanceof Error ? error.message : String(error)}); please send it again.`, "error"));
+						}
 					} catch (error) {
 						notify(next, `pi-segue: could not submit the recovery prompt: ${error instanceof Error ? error.message : String(error)}`, "error");
 					}
@@ -464,7 +571,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 		const usage = ctx.getContextUsage();
 		const t = threshold(ctx);
 		const phaseText =
-			phase.kind === "paused" ? `paused (${phase.reason})` : phase.kind === "requested" ? "waiting for checkpoint" : phase.kind === "watching" ? "watching" : "rotating";
+			phase.kind === "paused" ? `paused (${phase.reason})` : phase.kind === "requested"
+					? "waiting for checkpoint"
+					: phase.kind === "postponed"
+						? "handling a late message, then checkpointing again"
+						: phase.kind === "watching"
+							? "watching"
+							: "rotating";
 		const lines = [
 			`pi-segue: ${state.enabled ? "on" : "off"} · ${phaseText}`,
 			t
@@ -501,15 +614,17 @@ export default function piSegue(pi: ExtensionAPI): void {
 				}
 				case "off":
 					state.enabled = false;
-					if (phase.kind === "requested" || phase.kind === "ready") {
+					if (phase.kind !== "watching" && phase.kind !== "paused") {
+						// Cancels a pending rotation too: a queued __rotate dispatch is a no-op once the phase changes.
 						phase = { kind: "watching" };
 						setToolActive(false);
+						releaseHeld(ctx);
 					}
 					persist();
 					notify(ctx, "pi-segue off: no automatic rotation in this conversation.");
 					break;
 				case "now": {
-					if (phase.kind === "rotating" || phase.kind === "ready") {
+					if (phase.kind === "rotating" || phase.kind === "ready" || phase.kind === "postponed") {
 						notify(ctx, "pi-segue: a rotation is already pending.");
 						return;
 					}

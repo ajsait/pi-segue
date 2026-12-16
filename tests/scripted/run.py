@@ -38,7 +38,7 @@ class Run:
         if project_config is not None:
             os.makedirs(f"{self.project}/.pi")
             json.dump(project_config, open(f"{self.project}/.pi/segue.json", "w"))
-        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", SEGUE_SCENARIO=scenario, TASK_STEPS=str(steps))
+        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", SEGUE_SCENARIO=scenario, TASK_STEPS=str(steps), SEGUE_SESSION_DIR=self.sessions)
         for key in ("PI_CODING_AGENT", "PI_SESSION_FILE", "PI_SESSION_ID"):
             environ.pop(key, None)
         environ.update(env or {})
@@ -49,8 +49,16 @@ class Run:
              "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts", "--model", "segue-test/scripted", "--thinking", "high",
              "--session-dir", self.sessions, *extra],
             cwd=self.project, env=environ, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(f"{self.root}/stderr.log", "w"))
-        threading.Thread(target=self._read, daemon=True).start()
         self.on_event = None
+        threading.Thread(target=self._read, daemon=True).start()
+        # Wait until Pi answers: on a slow start, wait_quiet() could otherwise return before Pi has
+        # processed anything (seen in CI: `manual` found no steps, `capped` no notification).
+        self.send({"id": "ready", "type": "get_state"})
+        end = time.time() + 60
+        while not any(ev.get("type") == "response" and ev.get("id") == "ready" for ev in self.events):
+            if time.time() > end or self.proc.poll() is not None:
+                raise Failure("Pi did not answer get_state")
+            time.sleep(0.05)
 
     def _read(self):
         buf = b""
@@ -79,8 +87,8 @@ class Run:
         self.proc.stdin.write((json.dumps(cmd) + "\n").encode())
         self.proc.stdin.flush()
 
-    def prompt(self, text):
-        self.send({"type": "prompt", "message": text})
+    def prompt(self, text, behavior=None):
+        self.send({"type": "prompt", "message": text, **({"streamingBehavior": behavior} if behavior else {})})
 
     def wait_quiet(self, quiet=3.0, timeout=120):
         end = time.time() + timeout
@@ -90,6 +98,14 @@ class Run:
             if time.time() - self.last_event > quiet:
                 return
         raise Failure("timed out waiting for Pi to go quiet")
+
+    def wait_notification(self, needle, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if any(needle in n for n in self.notifications):
+                return True
+            time.sleep(0.1)
+        return False
 
     def close(self):
         try:
@@ -237,6 +253,20 @@ def scenario_invalid(run):
     return "3 rejections, paused, no rotation"
 
 
+def scenario_session_file(run):
+    """A checkpoint that claims a Pi session file as its updated file is rejected (Pi writes it
+    anyway, so its freshness proves nothing); the corrected checkpoint rotates."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect("written by Pi itself" in run.text_of(files[0][1]), "the session-file checkpoint was not rejected")
+    expect(len(files) >= 2, f"no rotation after the corrected checkpoint ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
+    return "session file rejected as checkpoint evidence; corrected checkpoint rotated"
+
+
 def scenario_complete(run):
     """status=complete: no rotation, automation paused, nothing resumes."""
     run.prompt("/segue on")
@@ -273,6 +303,20 @@ def scenario_loop(run):
     expect(len(files) == 2, f"expected exactly one rotation, got {len(files) - 1}")
     expect(any("avoid a loop" in n for n in run.notifications), f"notifications {run.notifications}")
     return "1 rotation, then loop guard"
+
+
+def scenario_loop_late(run):
+    """A fresh session that crosses the threshold after a turn or two (not the first) also pauses,
+    instead of rotating every couple of steps until maxRotations."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) == 2, f"expected exactly one rotation, got {len(files) - 1} ({run.notifications})")
+    expect(any("avoid a loop" in n for n in run.notifications), f"notifications {run.notifications}")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 13)], f"steps {run.steps()}")
+    return "1 rotation, then late loop guard; work continued"
 
 
 def scenario_max(run):
@@ -349,6 +393,160 @@ def scenario_abort(run):
     return "abort -> rotation cancelled"
 
 
+def scenario_error(run):
+    """A provider error during the checkpoint turn cancels the rotation instead of leaving it stuck;
+    /segue now then rotates normally."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(3)
+    expect(len(run.session_files()) == 1, "rotated despite the failed checkpoint turn")
+    expect(any("run failed" in n for n in run.notifications), f"no failure notification: {run.notifications}")
+    run.notifications.clear()
+    run.prompt("/segue status")
+    run.wait_quiet(1)
+    expect(any("paused" in n for n in run.notifications), f"status after the error: {run.notifications}")
+    run.prompt("/segue now")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) >= 2, f"/segue now did not rotate after the error ({run.notifications})")
+    chain_checks(run, files)
+    expect(run.steps() == [f"step-{k}" for k in range(1, 13)], f"steps {run.steps()}")
+    return "error -> paused, not stuck; /segue now rotates; steps once each"
+
+
+def scenario_kickoff_error(run):
+    """The recovery prompt's run fails in the new session (provider error): Pi stays up in the new
+    session with the checkpoint in its context, and a plain "continue" resumes without redoing work."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 2, f"expected one rotation before the failure, got {len(files) - 1} ({run.notifications})")
+    expect(run.proc.poll() is None, "Pi exited after the failed recovery run")
+    errors = [e for e in files[1][1] if e.get("type") == "message" and e["message"].get("stopReason") == "error"]
+    expect(errors, "the recovery run did not fail as scripted")
+    before = run.steps()
+    run.prompt("Continue.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()} (before continue: {before})")
+    expect("ALL_DONE" in run.text_of(files[-1][1]), "work did not finish after continue")
+    return f"recovery run failed, Pi stayed in the new session, continue finished the work ({len(files) - 1} rotations)"
+
+
+def queued_input(when, behavior, rotates=True, must_hold=False):
+    """The user sends a message around the checkpoint (when: start | end of segue_checkpoint, or
+    write = during the checkpoint turn). It must reach a conversation that can act on it: never a
+    turn whose tools are all blocked, and never lost."""
+    def scenario(run):
+        state = {"sent": False}
+        event = {"start": "tool_execution_start", "end": "tool_execution_end", "write": "tool_execution_start"}[when]
+        tool = "write" if when == "write" else "segue_checkpoint"
+
+        def on_event(ev):
+            if not state["sent"] and ev.get("type") == event and ev.get("toolName") == tool:
+                state["sent"] = True
+                run.send({"type": "prompt", "id": "note", "message": "USER_NOTE please also keep going", "streamingBehavior": behavior})
+
+        run.on_event = on_event
+        run.prompt("/segue on")
+        run.wait_quiet(1)
+        run.prompt("Do the task: steps 1 to 8.")
+        run.wait_quiet(4)
+        files = run.session_files()
+        expect(state["sent"], "never reached the checkpoint")
+        if rotates:
+            expect(len(files) >= 2, f"no rotation ({run.notifications})")
+        else:
+            expect(len(files) == 1, f"rotated although the switch was cancelled ({len(files)} sessions)")
+        blocked = sum(run.text_of(entries).count("about to rotate") for _, entries in files)
+        expect(blocked == 0, f"{blocked} tool call(s) blocked: the user's message ran in a dead turn")
+        users = [(i, e) for i, (_, entries) in enumerate(files) for e in entries
+                 if e.get("type") == "message" and e["message"].get("role") == "user" and "USER_NOTE" in run.text_of([e])]
+        expect(len(users) == 1, f"USER_NOTE delivered {len(users)} times ({run.notifications})")
+        expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
+        held = any(ev.get("type") == "response" and ev.get("id") == "note" and (ev.get("data") or {}).get("disposition") == "handled" for ev in run.events)
+        if must_hold:
+            expect(held, "the message was not held by pi-segue (timing): this scenario does not test what it claims")
+        if held and rotates:
+            expect(any("sent your message" in n for n in run.notifications), f"held, but no notice in the new conversation: {run.notifications}")
+        return f"{behavior} at {when}: delivered once in session {users[0][0] + 1}{' (held by pi-segue)' if held else ''}, no blocked turn, steps once each"
+    return scenario
+
+
+def scenario_follow_user(run):
+    """A user message during checkpointing doesn't cancel the rotation: a model that would follow the user
+    and keep working is reminded right away and checkpoints within a few turns."""
+    state = {"sent": False}
+
+    def on_event(ev):
+        if not state["sent"] and ev.get("type") == "tool_execution_start" and ev.get("toolName") == "write":
+            state["sent"] = True
+            run.prompt("Quick note: use 2-space indentation. Carry on.", "steer")
+
+    run.on_event = on_event
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 16.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(state["sent"], "never reached the checkpoint")
+    entries = files[0][1]
+    steer = next(i for i, e in enumerate(entries) if e.get("type") == "message" and "Carry on." in run.text_of([e]))
+    turns = 0
+    for e in entries[steer + 1:]:
+        m = e.get("message") or {}
+        if e.get("type") == "message" and m.get("role") == "assistant":
+            turns += 1
+            if any(p.get("type") == "toolCall" and p.get("name") == "segue_checkpoint" for p in m.get("content", [])):
+                break
+    expect(turns <= 3, f"{turns} assistant turns after the user's message before the checkpoint")
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 17)], f"steps {run.steps()}")
+    return f"checkpoint {turns} turns after the user's message; rotated; steps once each"
+
+
+def scenario_busy(run):
+    """An agent that keeps working through the checkpoint request is reminded within a few turns,
+    not only when it finally stops."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 24.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    entries = files[0][1]
+    req = next(i for i, e in enumerate(entries) if e.get("type") == "custom_message" and (e.get("details") or {}).get("kind") == "request")
+    turns = 0
+    for e in entries[req + 1:]:
+        m = e.get("message") or {}
+        if e.get("type") == "message" and m.get("role") == "assistant":
+            turns += 1
+            if any(p.get("type") == "toolCall" and p.get("name") == "segue_checkpoint" for p in m.get("content", [])):
+                break
+    expect(turns <= 8, f"{turns} assistant turns between the request and the checkpoint")
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 25)], f"steps {run.steps()}")
+    return f"checkpoint {turns} turns after the request (reminded mid-run); steps once each"
+
+
+def scenario_busy_forever(run):
+    """An agent that ignores the request and every reminder: after 3 mid-run reminders pi-segue gives up,
+    the work carries on in this conversation, nothing is rotated."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 30.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) == 1, f"rotated without a checkpoint ({len(files)} sessions)")
+    expect(any("kept working for" in n for n in run.notifications), f"notifications {run.notifications}")
+    reminders = run.text_of(files[0][1]).count("still waiting for a checkpoint")
+    expect(reminders == 3, f"{reminders} reminders")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 31)], f"steps {run.steps()}")
+    return "3 mid-run reminders ignored -> rotation abandoned, work continued"
+
+
 def scenario_resume_old(run):
     """Re-opening a rotated-out session does not resume automation there."""
     run.prompt("/segue on")
@@ -400,7 +598,7 @@ def scenario_compaction(run):
 def scenario_capped(run):
     """A threshold above the compaction trigger is capped so rotation happens before compaction."""
     run.prompt("/segue on")
-    run.wait_quiet(1)
+    expect(run.wait_notification("pi-segue on"), f"no response to /segue on: {run.notifications}")
     expect(any("capped" in n for n in run.notifications), f"no cap notice: {run.notifications}")
     run.prompt("Do the task: steps 1 to 16.")
     run.wait_quiet(4)
@@ -410,23 +608,49 @@ def scenario_capped(run):
     return "95% capped below compaction; rotated, never compacted"
 
 
+
+def scenario_override(run):
+    """Pi's per-model compaction.reserveTokens override moves the cap (100k window - 60k - 32k headroom = 8k)."""
+    run.prompt("/segue on")
+    expect(run.wait_notification("pi-segue on"), f"no response to /segue on: {run.notifications}")
+    expect(any("rotates at 8k" in n and "capped" in n for n in run.notifications), f"cap ignores the model override: {run.notifications}")
+    run.prompt("Do the task: steps 1 to 6.")
+    run.wait_quiet(4)
+    expect(len(run.session_files()) >= 2, "no rotation at the overridden cap")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
+    return "model override honoured: capped at 8k, rotated"
+
+
 SCENARIOS = {
     "auto": (scenario_auto, {"steps": 24}),
     "manual": (scenario_manual, {"steps": 3, "config": {"threshold": "90k"}}),
     "manual-busy": (scenario_manual_busy, {"steps": 6, "config": {"threshold": "90k"}, "env": {"TOKENS_PER_TURN": "4000"}}),
     "ignore": (scenario_ignore, {"scenario": "ignore"}),
     "invalid": (scenario_invalid, {"scenario": "invalid"}),
+    "session-file": (scenario_session_file, {"scenario": "session-file", "steps": 8}),
     "complete": (scenario_complete, {"scenario": "complete"}),
     "blocked": (scenario_blocked, {"scenario": "blocked"}),
     "loop": (scenario_loop, {"scenario": "loop"}),
+    "loop-late": (scenario_loop_late, {"env": {"BASE_AFTER_ROTATION": "17000"}}),
     "max": (scenario_max, {"steps": 24, "config": {"threshold": "20k", "maxRotations": 2}}),
     "project-file": (scenario_project_file, {"steps": 6, "project_config": {"checkpointFiles": ["CHECKPOINT.md"]}}),
     "project-missing": (scenario_project_missing, {"project_config": {"checkpointFiles": ["docs/STATE.md"]}}),
     "off": (scenario_off, {"steps": 8}),
     "abort": (scenario_abort, {"env": {}}),
+    "error": (scenario_error, {"env": {"FAIL_ON_REQUEST": "1"}}),
+    "kickoff-error": (scenario_kickoff_error, {"steps": 8, "env": {"FAIL_ON_KICKOFF": "1"}}),
+    "steer-end": (queued_input("end", "steer"), {"steps": 8}),
+    "steer-start": (queued_input("start", "steer"), {"steps": 8}),
+    "followup-write": (queued_input("write", "followUp"), {"steps": 8}),
+    "steer-write": (queued_input("write", "steer"), {"steps": 8}),
+    "steer-cancelled": (queued_input("end", "steer", rotates=False, must_hold=True), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1", "SEGUE_CANCEL_DELAY_MS": "1500"}}),
+    "follow-user": (scenario_follow_user, {"scenario": "follow-user", "steps": 16}),
+    "busy": (scenario_busy, {"scenario": "busy", "steps": 24}),
+    "busy-forever": (scenario_busy_forever, {"scenario": "busy-forever", "steps": 30}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
     "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),
+    "override": (scenario_override, {"steps": 6, "config": {"threshold": "95%"}, "settings": {"compaction": {"reserveTokens": 16384, "modelOverrides": {"segue-test/scripted": {"reserveTokens": 60000}}}}}),
     "capped": (scenario_capped, {"steps": 16, "config": {"threshold": "95%"}, "env": {"TOKENS_PER_TURN": "6000"}}),
 }
 

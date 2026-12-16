@@ -73,10 +73,23 @@ first (for example, a single huge tool result), rotation simply happens later in
 ## ADR-0006: Loop and authority guards
 
 - Automatic rotations per chain are capped (`maxRotations`, default 20).
-- If a fresh session is over the threshold at its first turn, automation pauses (the checkpoint or project
-  instructions are too big for the threshold) instead of rotating again.
+- If a fresh session reaches the threshold within its first 3 turns, automation pauses (the checkpoint or
+  project instructions are too big for the threshold) instead of rotating again. Originally this only checked
+  the first turn; a session starting just below the threshold then rotated every couple of steps until
+  `maxRotations`. The guard counts turns rather than a token fraction so tight but productive thresholds
+  still work.
 - `status: complete` or `blocked` never rotates and pauses automation for that conversation. Nothing
   continues a task the agent reported complete; a pending approval stays pending.
-- Escape (aborted run) during checkpointing cancels the rotation.
+- Escape (aborted run) or a failed run (provider error) during checkpointing cancels the rotation and pauses;
+  `/segue now` retries. Without this a failed checkpoint turn left pi-segue waiting forever.
+- User input that arrives while a rotation is pending is never dropped and never lands in a turn whose tools
+  are blocked. Input submitted after the checkpoint (`input` event) is held and sent to the new session as a
+  real user message, separate from the kickoff, so the user's words keep the user's authority. A user message
+  Pi had already queued that is delivered after the checkpoint makes the checkpoint stale: the rotation is
+  postponed, the agent handles the message, and the checkpoint is requested again at the next turn end. Held
+  input goes to the current session if the rotation is cancelled or fails.
+- While a checkpoint is requested, the agent is reminded every 5 turns and the rotation is abandoned after 3
+  ignored reminders; a user message during checkpointing is followed by a note that it doesn't cancel the
+  rotation (`/segue off` does). Live runs showed models treating "carry on" as cancelling the checkpoint.
 - The kickoff is an extension message (not a user prompt); it grants no permissions and goes through the same
   tools and extension gates as any turn. pi-segue never answers dialogs or bypasses approval extensions.

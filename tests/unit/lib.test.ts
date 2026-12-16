@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { validateCheckpoint } from "../../lib/checkpoint.ts";
-import { DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
+import { compactionSettings, DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
 
 const compaction = { enabled: true, reserveTokens: 16_384 };
 
@@ -32,6 +32,16 @@ test("the default 70% leaves room before compaction on a 200k model", () => {
 	const t = effectiveThreshold({ kind: "percent", fraction: 0.7 }, 200_000, compaction, DEFAULTS.headroom);
 	assert.equal(t?.tokens, 140_000);
 	assert.equal(t?.capped, false);
+});
+
+test("compaction settings follow Pi: model override, then ordinary setting, then 16384; enabled is global", () => {
+	assert.deepEqual(compactionSettings(undefined, "a/b"), { enabled: true, reserveTokens: 16_384 });
+	assert.deepEqual(compactionSettings({ compaction: { reserveTokens: 30_000 } }, "a/b"), { enabled: true, reserveTokens: 30_000 });
+	const settings = { compaction: { enabled: false, reserveTokens: 30_000, modelOverrides: { "a/b/c": { reserveTokens: 400_000 }, "x/y": { keepRecentTokens: 5 } } } };
+	assert.deepEqual(compactionSettings(settings, "a/b/c"), { enabled: false, reserveTokens: 400_000 });
+	assert.deepEqual(compactionSettings(settings, "x/y"), { enabled: false, reserveTokens: 30_000 });
+	// Values Pi would reject don't leak into the threshold maths.
+	assert.deepEqual(compactionSettings({ compaction: { reserveTokens: "big", modelOverrides: { "a/b": { reserveTokens: -1 } } } }, "a/b"), { enabled: true, reserveTokens: 16_384 });
 });
 
 test("disabled compaction only subtracts headroom; tiny windows cannot rotate", () => {
@@ -94,6 +104,33 @@ test("a stale file, a missing file, an unlisted required file and a short note a
 	assert.match(result.errors.join("\n"), /does not exist/);
 	assert.match(result.errors.join("\n"), /required checkpoint file docs\/CHECKPOINT.md/);
 	assert.match(result.errors.join("\n"), /at least 200/);
+});
+
+test("files Pi writes itself (the session directory) don't count as updated checkpoint files", () => {
+	const { cwd, note } = project();
+	const sessionDir = mkdtempSync(join(tmpdir(), "segue-sessions-"));
+	const outside = mkdtempSync(join(tmpdir(), "segue-notes-"));
+	const requestedAt = Date.now();
+	writeFileSync(join(sessionDir, "session.jsonl"), "{}");
+	writeFileSync(join(sessionDir, "session.segue.md"), "old checkpoint");
+	writeFileSync(join(outside, "NOTES.md"), "progress");
+	const result = validateCheckpoint(
+		{ status: "continue", note, updated: [join(sessionDir, "session.jsonl"), join(sessionDir, "session.segue.md"), join(outside, "NOTES.md")] },
+		{ cwd, requestedAt, requiredFiles: [], minNoteChars: 200, sessionDir },
+	);
+	assert.equal(result.errors.length, 2, result.errors.join("\n"));
+	for (const error of result.errors) assert.match(error, /written by Pi/);
+	assert.deepEqual(
+		result.files.map((file) => file.path),
+		[join(outside, "NOTES.md")],
+	);
+});
+
+test("the session-directory rule is skipped when the project is inside the session directory", () => {
+	const { cwd, note } = project();
+	writeFileSync(join(cwd, "CHECKPOINT.md"), "state");
+	const result = validateCheckpoint({ status: "continue", note, updated: ["CHECKPOINT.md"] }, { cwd, requestedAt: Date.now() - 1, requiredFiles: [], minNoteChars: 200, sessionDir: cwd });
+	assert.deepEqual(result.errors, []);
 });
 
 test("complete and blocked need only a short note", () => {

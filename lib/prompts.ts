@@ -37,6 +37,11 @@ export function buildReminder(opts: { requiredFiles: string[]; minNoteChars: num
 	return `[pi-segue] The session rotation is still waiting for a checkpoint (reminder ${opts.attempt}). ${checkpointMechanism(opts)}`;
 }
 
+/** After a user message arrives mid-checkpoint: models were seen taking "carry on" as cancelling it. */
+export function buildUserInterjection(): string {
+	return "[pi-segue] The user's message above doesn't cancel the session rotation. Take it into account (if it affects the remaining work, include it in the checkpoint note), reach a safe stopping point and call segue_checkpoint. (The user can cancel the rotation with /segue off.)";
+}
+
 export function buildKickoff(prompt: string, checkpoint: { path?: string; document: string }): string {
 	const where = checkpoint.path ? ` file="${checkpoint.path}"` : "";
 	return `[pi-segue] ${prompt}\n\n<checkpoint${where}>\n${checkpoint.document.trim()}\n</checkpoint>`;
