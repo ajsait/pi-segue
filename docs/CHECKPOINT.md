@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/improvements-2` (PR #4, after 0.2.0), public at github.com/ajsait/pi-segue
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.3.0), public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -13,11 +13,11 @@ scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live st
 - Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
   required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
-- Released **v0.1.0** and **v0.2.0** (GitHub releases and tags). Not published to npm.
+- Released **v0.1.0**, **v0.2.0** and **v0.3.0** (GitHub releases and tags). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
 
-## Unreleased slice: final reply, blocked/complete re-arm, extension input
+## 0.3.0 slice (PR #4): final reply, blocked/complete re-arm, extension input
 
 Verified on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 34/34 scripted RPC scenarios (after the review follow-ups), 7/7 TUI variants. PR #4
 CI (ubuntu, Pi 1.10.0 and latest) green: all 33 scenarios (before `blocked-extension` was added), TUI `plain`, `lull`, `typing`, `paused`, `blocked` (Orca
@@ -57,6 +57,23 @@ slice test-first: the red run is recorded before the fix.
   - New TUI `blocked`: after `blocked`, `↻ paused` dim. Red (it was yellow after the previous slice) → green.
   - `↻ checkpointing` / `↻ rotating` stay plain (normal text, brighter than the dim footer). Accent was considered,
     but nothing on screen gives a reliable accent reference to test against.
+- Review follow-up: review findings fixed (measured 58k figure, no overclaim from the scripted
+  model, header/state, README wrapping, `} else if`, dead assertion in `final-reply`, `colour_of` → `style_of`). New
+  scripted `blocked-extension` (`/ext-say` test command in `tests/scripted/model.ts`): after blocked, another
+  extension's message doesn't re-arm. Passes; with the `event.source !== "extension"` check removed (temporary,
+  reverted) it FAILS (1 new checkpoint request), so it discriminates. Full suites re-run: 13/13 unit, 34/34
+  scripted, 7/7 TUI, passed.
+- Live check (Haiku 4.5 low, Orca panes, `--no-extensions -e ./index.ts` + Lull + the three Orca extensions,
+  `/segue on`, disposable repos under `/tmp/pi-segue-live/`), 2026-12-16: **passed**.
+  - (a) final reply over the threshold (threshold 9k; a no-tools summary of ~28 KB pasted docs ended the turn at
+    11.6k): no checkpoint request, status stayed `↻ 9k`. **Passed.**
+  - (b) tool task in the same session ("work through TASKS.md"): request right after the first tool turn (`read`,
+    11.6k), checkpoint after 4 more tool calls, rotated; the chain rotated twice more (tight 9k threshold), M1
+    committed. **Passed.**
+  - (c) approval gate before M4 (threshold 30k, `PROGRESS.md` required): agent stopped after M3 and asked (17.9k);
+    `/segue now` → `blocked` (first attempt rejected: PROGRESS.md not modified; fixed on retry), no rotation,
+    `↻ paused`. "Approved. Continue with M4 to M8." → status `↻ 30k` at once, M4 done, rotated at 33k, the new
+    session finished M5–M8 (69/69 tests, clean tree). **Passed.**
 
 ## 0.2.0 slice (PR #2)
 
@@ -113,24 +130,7 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
 
 ## Next steps (if continuing)
 
-- Done (review follow-up for PR #4): review findings fixed (measured 58k figure, no overclaim from the scripted
-  model, header/state, README wrapping, `} else if`, dead assertion in `final-reply`, `colour_of` → `style_of`). New
-  scripted `blocked-extension` (`/ext-say` test command in `tests/scripted/model.ts`): after blocked, another
-  extension's message doesn't re-arm. Passes; with the `event.source !== "extension"` check removed (temporary,
-  reverted) it FAILS (1 new checkpoint request), so it discriminates. Full suites re-run: 13/13 unit, 34/34
-  scripted, 7/7 TUI, passed.
-- Live check (Haiku 4.5 low, Orca panes, `--no-extensions -e ./index.ts` + Lull + the three Orca extensions,
-  `/segue on`, disposable repos under `/tmp/pi-segue-live/`), 2026-12-16: **passed**.
-  - (a) final reply over the threshold (threshold 9k; a no-tools summary of ~28 KB pasted docs ended the turn at
-    11.6k): no checkpoint request, status stayed `↻ 9k`. **Passed.**
-  - (b) tool task in the same session ("work through TASKS.md"): request right after the first tool turn (`read`,
-    11.6k), checkpoint after 4 more tool calls, rotated; the chain rotated twice more (tight 9k threshold), M1
-    committed. **Passed.**
-  - (c) approval gate before M4 (threshold 30k, `PROGRESS.md` required): agent stopped after M3 and asked (17.9k);
-    `/segue now` → `blocked` (first attempt rejected: PROGRESS.md not modified; fixed on retry), no rotation,
-    `↻ paused`. "Approved. Continue with M4 to M8." → status `↻ 30k` at once, M4 done, rotated at 33k, the new
-    session finished M5–M8 (69/69 tests, clean tree). **Passed.**
-- Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
+- None required. Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
 

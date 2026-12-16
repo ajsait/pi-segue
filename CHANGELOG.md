@@ -1,11 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-16
 
 - Fix: reaching the threshold with the agent's final reply (an answer or a question for the user, no tool
   calls) no longer forces a checkpoint turn and a rotation, which replaced the screen holding the reply.
-  pi-segue now checks again at the next run's first tool turn. A conversation that never calls tools isn't rotated automatically; Pi's compaction
-  still protects it.
+  pi-segue now checks again at the next run's first tool turn. A conversation that never calls tools isn't
+  rotated automatically; Pi's compaction still protects it.
 - After the agent reports `blocked` or `complete`, your next message re-arms automatic rotation (before:
   paused until `/segue on`, so the work after you answered a blocking question never rotated).
 - Footer status is styled with the theme: `↻ 500k` dim like the rest of the footer (it was plain white), `↻ paused`
