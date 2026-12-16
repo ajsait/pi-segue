@@ -48,7 +48,7 @@ class Pi:
         if "orca" in companions:
             for f in glob.glob(f"{ORCA_EXT}/orca-*.ts"):
                 shutil.copy(f, f"{self.agent}/extensions/")
-        subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.project, check=True)  # footer shows "(main)" on any git default
         open(f"{self.project}/README.md", "w").write("disposable test project\n")
         self.cols, self.rows = cols, rows
         self.screen = Screen(cols, rows)
