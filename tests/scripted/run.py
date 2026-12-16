@@ -189,6 +189,26 @@ def scenario_manual(run):
     return "manual rotation, no duplicate work"
 
 
+def scenario_manual_busy(run):
+    """/renew now while the agent is working is steered in at the next step; no work is lost or repeated."""
+    state = {"sent": False}
+
+    def on_event(ev):
+        if not state["sent"] and ev.get("type") == "tool_execution_end" and "ok-2" in json.dumps(ev.get("result", "")):
+            state["sent"] = True
+            run.prompt("/renew now")
+
+    run.on_event = on_event
+    run.prompt("Do the task: steps 1 to 6.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(state["sent"], "never saw step 2 finish")
+    expect(len(files) == 2, f"expected one rotation, got {len(files) - 1}")
+    chain_checks(run, files)
+    expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
+    return "steered rotation mid-run, steps once each"
+
+
 def scenario_ignore(run):
     """The agent never checkpoints: two reminders, then the rotation is cancelled safely."""
     run.prompt("/renew on")
@@ -226,7 +246,8 @@ def scenario_complete(run):
     files = run.session_files()
     expect(len(files) == 1, f"rotated a completed task ({len(files)} sessions)")
     expect(any("reported complete" in n for n in run.notifications), f"notifications {run.notifications}")
-    return "complete -> no rotation"
+    expect("STOPPED Recorded (complete)" in run.text_of(files[0][1]), "the agent did not get to give its final reply")
+    return "complete -> no rotation, final reply delivered"
 
 
 def scenario_blocked(run):
@@ -238,7 +259,8 @@ def scenario_blocked(run):
     files = run.session_files()
     expect(len(files) == 1, f"rotated a blocked task ({len(files)} sessions)")
     expect(any("reported blocked" in n for n in run.notifications), f"notifications {run.notifications}")
-    return "blocked -> no rotation"
+    expect("STOPPED Recorded (blocked)" in run.text_of(files[0][1]), "the agent did not get to give its final reply")
+    return "blocked -> no rotation, final reply delivered"
 
 
 def scenario_loop(run):
@@ -347,6 +369,7 @@ def scenario_resume_old(run):
 SCENARIOS = {
     "auto": (scenario_auto, {"steps": 24}),
     "manual": (scenario_manual, {"steps": 3, "config": {"threshold": "90k"}}),
+    "manual-busy": (scenario_manual_busy, {"steps": 6, "config": {"threshold": "90k"}, "env": {"TOKENS_PER_TURN": "4000"}}),
     "ignore": (scenario_ignore, {"scenario": "ignore"}),
     "invalid": (scenario_invalid, {"scenario": "invalid"}),
     "complete": (scenario_complete, {"scenario": "complete"}),

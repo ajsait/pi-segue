@@ -367,9 +367,8 @@ export default function piRenew(pi: ExtensionAPI): void {
 				notify(ctx, `pi-renew: task reported ${input.status}; not rotating.${manual ? "" : " Automatic rotation is paused for this conversation (/renew on resumes)."}`, "info");
 				updateStatus(ctx);
 				return {
-					content: [{ type: "text", text: `Recorded (${input.status}). pi-renew will not rotate; the run stops here so the user can review.` }],
+					content: [{ type: "text", text: `Recorded (${input.status}). pi-renew will not rotate. Now finish your reply to the user: a short summary${input.status === "blocked" ? " and exactly what you need from them" : ""}. Don't start new work.` }],
 					details: { path },
-					terminate: true,
 				};
 			}
 

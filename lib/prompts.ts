@@ -17,7 +17,7 @@ Read the project's instructions and any files the checkpoint names, and check th
 export function checkpointMechanism(opts: { requiredFiles: string[]; minNoteChars: number }): string {
 	const lines = [
 		"How to finish (required): call the renew_checkpoint tool once, on its own, as your last action, with:",
-		'- status: "continue" if authorised work remains, "complete" if the task is finished, "blocked" if no further safe progress is possible without the user',
+		'- status: "continue" if authorised work remains that you can do without the user; "blocked" if what remains needs the user (an approval, a decision, access) and nothing else safe is left; "complete" only if all requested work is done and nothing awaits the user',
 		`- note: the self-contained handoff described above (at least ${opts.minNoteChars} characters for "continue")`,
 		"- updated: checkpoint or progress files you wrote for this checkpoint, if any (pi-renew checks they were modified after this request)",
 		"- references: other files the next conversation should read first, such as specs, plans or instructions (must exist)",

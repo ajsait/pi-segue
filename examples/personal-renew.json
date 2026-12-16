@@ -1,0 +1,5 @@
+{
+  "threshold": "500k",
+  "checkpointPromptFile": "personal-checkpoint.md",
+  "recoveryPromptFile": "personal-recovery.md"
+}
