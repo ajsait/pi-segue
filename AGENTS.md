@@ -40,3 +40,13 @@ repositories, global Pi settings or other running agents.
 
 This policy governs development of pi-segue only. It is not a behaviour the extension imposes on
 its users.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for ajsait/pi-segue (`gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root (created lazily) and ADRs in `docs/decisions.md`. See `docs/agents/domain.md`.
