@@ -1,0 +1,80 @@
+# Development checkpoint
+
+Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (local only, nothing pushed or published)
+
+## State
+
+MVP complete and verified: `index.ts` + `lib/` (~600 lines incl. helpers), unit tests, 17 scripted RPC
+scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
+`docs/research.md`, `docs/decisions.md`.
+
+## Open decisions for the human
+
+1. **Public name.** `pi-renew` is free on npm but `viniciusps2/pi-renew` (MIT, same purpose, GitHub only)
+   exists. Keep the name or choose another before publishing.
+2. **Publishing.** Not done (needs approval): GitHub repo, tag, optional npm. README install line is a placeholder.
+3. **Enabling it for daily use.** Not installed globally. To use: `pi install ~/Developer/pi-renew` and
+   copy `examples/personal-renew.json` (plus the two prompt files) to `~/.pi/agent/renew.json`.
+
+## Next steps (if continuing)
+
+- CI like Lull's (run `tests/scripted/run.py` and `tui.sh` on the tested and latest Pi).
+- Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
+
+## Acceptance evidence
+
+Legend: **PASS** = demonstrated with a real Pi process; **PARTIAL** = demonstrated with limits noted;
+**NOT RUN** = not executed. Scripted = real Pi 1.10.0 + scripted local model (`tests/scripted/run.py`,
+RPC mode; `tui.sh`, interactive TUI in a pseudo-terminal). Live = real model in an Orca terminal pane with
+the user's real Pi setup (Lull, Orca extensions, global skills), disposable repos under `/tmp/pi-renew-live/`.
+
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Manual safe rotation | PASS | scripted `manual` (idle), `manual-busy` (steered mid-run); live run 5: `/renew now` while Opus worked → rotation after its current step |
+| 2 | Automatic threshold rotation | PASS | scripted `auto`; TUI ×4; live runs 1, 2, 4 |
+| 3 | Checkpoint creation and validation | PASS | scripted `invalid`, `project-missing`, `ignore`; live run 2: Haiku's first checkpoint rejected (listed unmodified files), corrected on retry |
+| 4 | Genuinely fresh session | PASS | new session file with `parentSession`, no shared entry ids (`chain_checks`), TUI screen replaced, live context drops (22.8k → 8.7k, 26k → 14.8k) |
+| 5 | Automatic recovery prompt | PASS | kickoff custom message in every renewed session (scripted, TUI, live) |
+| 6 | Correct continuation | PASS | scripted: every step exactly once across 4 rotations; live: milestones continued in order, 88/88 and 50/50 and 24/24 tests green, commits M1–M8 |
+| 7 | ≥3 consecutive automatic rotations | PASS | scripted 4, TUI 4 (each variant), **live run 4: 4 rotations (Haiku, Orca)** |
+| 8 | Uncommitted changes preserved | PASS | live checkpoints record `git status` (e.g. ` M src/textkit.js`); run 5: M6 uncommitted at rotation, committed by the new session |
+| 9 | Effective configuration preserved | PASS | live: settings default is Opus, renewed sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
+| 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
+| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing` |
+| 12 | Failed recovery handling | PARTIAL | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop` (fresh session unusable → paused). Kickoff-send failure path is coded (notify, never throws) but not forced in a test |
+| 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run |
+| 14 | Pending approval preserved | PASS | live run 3: `blocked`, no rotation, M6 never started; live run 4: approval constraint (only in the prompt) carried through 4 checkpoints, M6 never started; run 5: approval given → recorded in checkpoint |
+| 15 | Completed-task detection | PASS | scripted `complete`, `manual`; live run 2 (`complete` at the second crossing → no rotation) |
+| 16 | No duplicate execution | PASS | steps.log exactly once per step in every scripted/TUI scenario; rotation token makes stale dispatches no-ops |
+| 17 | No infinite rotation loops | PASS | scripted `loop`, `max` |
+| 18 | Native compaction compatibility | PASS | scripted `compaction` (Pi auto-compacts after a one-turn spike; rotation still happens; steps once), `capped` (95% capped below compaction → rotates, never compacts); unit tests for the cap |
+| 19 | Lull and Orca compatibility | PASS | TUI `lull`, `orca`, `orca+lull`; live runs with Lull + Orca's status/prefill/title extensions; Orca's agent record follows the newest session |
+| 20 | Without Lull/Orca | PASS | TUI `plain`; all RPC scenarios run with `--no-extensions` |
+| 21 | Ordinary project | PASS | live run 2 (no checkpoint mechanism); scripted default |
+| 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/renew.json`); scripted `project-file` |
+| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 17 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
+| 24 | Real task across sessions | PASS | textkit (8 milestones, tests, commits) in live runs 1–5 |
+| 25 | Comparison | PASS | docs/research.md; `viniciusps2/pi-renew` explicit path run on Pi 1.10.0 |
+
+Live runs (all in Orca panes, closed afterwards):
+
+| Run | Model | Project | Threshold | Rotations | Outcome |
+|---|---|---|---|---|---|
+| 1 | Haiku 4.5 low | PROGRESS.md required | 25k | 2 | all 8 milestones, 88 tests |
+| 2 | Haiku 4.5 low | plain | 20k | 1, then `complete` | all milestones; one checkpoint rejected then fixed |
+| 3 | Haiku 4.5 low | PROGRESS.md, personal prompts, approval gate | 17k | 0 (`blocked`) | approval preserved |
+| 4 | Haiku 4.5 low | same as 3 | 16k | **4** | approval carried, M6 never started; ended `complete` (status semantics then clarified) |
+| 5 | Opus 5.5 medium | same as 3 | 30k | 1 (manual, mid-run) | `blocked` with question → approval → rotation → M6 finished in new session |
+
+Findings fixed during verification: stale `ctx` use inside `withSession`; ambiguous `files` parameter (split into
+`updated` / `references`); `terminate` on complete/blocked cut off the agent's final question; status wording
+made "blocked if anything awaits the user" explicit.
+
+## Known limitations / risks
+
+- Orca shows a brief "done" state per rotation (its status extension sees the checkpoint turn settle).
+- Checkpoint content quality is model-dependent (Haiku once wrote "skipped per user approval" for an unapproved
+  milestone while correctly not doing it).
+- Each rotation re-sends system prompt + skills + project instructions (~12k tokens in the user's setup).
+- Not tested on Linux/Windows or other providers; uses only documented Pi APIs.
+- Depends on Pi 1.10.0 extension API semantics (`turn_end` boundary results, `agent_settled` deferral).

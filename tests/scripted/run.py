@@ -23,13 +23,13 @@ class Failure(Exception):
 
 
 class Run:
-    def __init__(self, name, scenario="task", steps=12, config=None, project_config=None, env=None, extra=()):
+    def __init__(self, name, scenario="task", steps=12, config=None, project_config=None, env=None, extra=(), settings=None):
         self.name = name
         self.root = os.path.join(OUT, name)
         self.agent, self.project, self.sessions = (os.path.join(self.root, d) for d in ("agent", "project", "sessions"))
         for d in (self.agent, self.project):
             os.makedirs(d)
-        json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True}, open(f"{self.agent}/settings.json", "w"))
+        json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True, **(settings or {})}, open(f"{self.agent}/settings.json", "w"))
         json.dump(config if config is not None else {"threshold": "20k"}, open(f"{self.agent}/renew.json", "w"))
         subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
         open(f"{self.project}/README.md", "w").write("disposable test project\n")
@@ -366,6 +366,50 @@ def scenario_resume_old(run):
     return "old session resumes with automation off"
 
 
+def scenario_cancelled(run):
+    """Another extension cancels the new session: no rotation, the conversation stays usable, the user is told."""
+    run.prompt("/renew on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 1, f"{len(files)} sessions")
+    expect(any("cancelled the new session" in n for n in run.notifications), f"notifications {run.notifications}")
+    states = [e["data"] for e in files[0][1] if e.get("type") == "custom" and e.get("customType") == "pi-renew-state"]
+    expect(not states[-1].get("rotatedOut"), "session left marked as rotated out")
+    run.prompt("/renew status")
+    run.wait_quiet(1)
+    expect(any("paused" in n for n in run.notifications), "status does not show paused")
+    return "cancelled switch -> stays, paused, state restored"
+
+
+def scenario_compaction(run):
+    """Context jumps past Pi's own compaction trigger in one turn: Pi compacts, pi-renew still
+    checkpoints and rotates, and the work continues once each."""
+    run.prompt("/renew on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 16.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(any(e.get("type") == "compaction" for _, entries in files for e in entries), f"no compaction happened ({run.notifications})")
+    expect(len(files) >= 2, f"no rotation after compaction ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 17)], f"steps {run.steps()}")
+    return f"auto-compaction and {len(files) - 1} rotations, steps once each"
+
+
+def scenario_capped(run):
+    """A threshold above the compaction trigger is capped so rotation happens before compaction."""
+    run.prompt("/renew on")
+    run.wait_quiet(1)
+    expect(any("capped" in n for n in run.notifications), f"no cap notice: {run.notifications}")
+    run.prompt("Do the task: steps 1 to 16.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) >= 2, "no rotation")
+    expect(not any(e.get("type") == "compaction" for _, entries in files for e in entries), "compaction happened before rotation")
+    return "95% capped below compaction; rotated, never compacted"
+
+
 SCENARIOS = {
     "auto": (scenario_auto, {"steps": 24}),
     "manual": (scenario_manual, {"steps": 3, "config": {"threshold": "90k"}}),
@@ -381,6 +425,9 @@ SCENARIOS = {
     "off": (scenario_off, {"steps": 8}),
     "abort": (scenario_abort, {"env": {}}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
+    "cancelled": (scenario_cancelled, {"steps": 8, "env": {"RENEW_CANCEL_SWITCH": "1"}}),
+    "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),
+    "capped": (scenario_capped, {"steps": 16, "config": {"threshold": "95%"}, "env": {"TOKENS_PER_TURN": "6000"}}),
 }
 
 

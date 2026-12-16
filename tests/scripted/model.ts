@@ -13,6 +13,7 @@ type Block = { type: "text"; text: string } | { type: "toolCall"; name: string; 
 const SCENARIO = process.env.RENEW_SCENARIO ?? "task";
 const STEPS = Number(process.env.TASK_STEPS ?? 12);
 const PER_TURN = Number(process.env.TOKENS_PER_TURN ?? 4000);
+let jumped = false;
 
 function textOf(message: any): string {
 	const c = message?.content;
@@ -66,13 +67,22 @@ function decide(messages: any[]): Block[] {
 		return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
 	}
 
-	if (done >= STEPS) return [{ type: "text", text: `ALL_DONE steps=${STEPS}` }];
+	// A user prompt may cap the steps for this run ("steps 1 to 3", "steps up to 16").
+	let limit = STEPS;
+	for (const m of messages) {
+		if (m.role !== "user" || textOf(m).startsWith("[pi-renew]")) continue;
+		const cap = /steps (?:1 to|up to) (\d+)/.exec(textOf(m));
+		if (cap) limit = Math.min(STEPS, Number(cap[1]));
+	}
+	if (done >= limit) return [{ type: "text", text: `ALL_DONE steps=${limit}` }];
 	const k = done + 1;
 	void assistants;
 	return [{ type: "toolCall", name: "bash", arguments: { command: `echo step-${k} >> steps.log && echo ${k} > step-${k}.txt && echo ok-${k}` } }];
 }
 
 export default function (pi: ExtensionAPI): void {
+	// Simulates another extension refusing session replacement (RENEW_CANCEL_SWITCH=1).
+	if (process.env.RENEW_CANCEL_SWITCH === "1") pi.on("session_before_switch", () => ({ cancel: true }));
 	pi.registerProvider("renew-test", {
 		baseUrl: "http://127.0.0.1/unused",
 		apiKey: "test-only",
@@ -82,9 +92,17 @@ export default function (pi: ExtensionAPI): void {
 		],
 		streamSimple(model, context) {
 			const messages = context.messages as any[];
-			const step = decide(messages);
+			// Pi's compaction asks the model for a summary; answer it with text.
+			const summarising = messages.some((m) => m.role === "user" && textOf(m).startsWith("<conversation>"));
+			let summaryDone = 0;
+			if (summarising) for (const m of messages) for (const x of textOf(m).matchAll(/step-(\d+) >> steps.log|DONE_THROUGH=(\d+)/g)) summaryDone = Math.max(summaryDone, Number(x[1] ?? x[2]));
+			const step: Block[] = summarising ? [{ type: "text", text: `COMPACTION_SUMMARY DONE_THROUGH=${summaryDone}` }] : decide(messages);
 			const assistants = messages.filter((m) => m.role === "assistant").length;
-			const input = SCENARIO === "loop" ? 60_000 : 2_000 + PER_TURN * assistants;
+			// JUMP_AT=n: the n-th assistant message reports a context that crosses Pi's own
+			// auto-compaction trigger in one step (a huge tool result, for example).
+			const jump = !jumped && !summarising && Number(process.env.JUMP_AT ?? 0) === assistants + 1;
+			if (jump) jumped = true;
+			const input = SCENARIO === "loop" ? 60_000 : jump ? 90_000 : 2_000 + PER_TURN * assistants;
 			const stream = createAssistantMessageEventStream();
 			const output: any = {
 				role: "assistant",
