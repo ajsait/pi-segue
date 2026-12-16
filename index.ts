@@ -30,11 +30,13 @@ import { Type } from "typebox";
 import {
 	checkpointPathFor,
 	displayPath,
+	gitProbeDirs,
 	renderCheckpointDocument,
 	validateCheckpoint,
 	type CheckpointInput,
 	type CheckpointStatus,
 	type ProjectFacts,
+	type RepoFacts,
 } from "./lib/checkpoint.ts";
 import { compactionSettings, DEFAULTS, effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
 import { buildCheckpointRequest, buildKickoff, buildReminder, buildUserInterjection } from "./lib/prompts.ts";
@@ -54,6 +56,9 @@ const TURNS_PER_NUDGE = 5;
 const MAX_NUDGES = 3;
 /** A recovered conversation that reaches the threshold within this many turns would rotate without real progress. */
 const MIN_TURNS_AFTER_ROTATION = 3;
+/** Directories probed, and repositories recorded, for a checkpoint's git facts. */
+const MAX_GIT_PROBES = 24;
+const MAX_GIT_REPOS = 8;
 
 /** Persisted per session (custom entry) and carried into the replacement session. */
 interface ChainState {
@@ -203,22 +208,31 @@ export default function piSegue(pi: ExtensionAPI): void {
 		setToolActive(true);
 	}
 
-	async function projectFacts(cwd: string): Promise<ProjectFacts> {
-		const facts: ProjectFacts = { cwd };
-		const git = async (...args: string[]) => {
-			const result = await pi.exec("git", ["-C", cwd, ...args], { timeout: 5_000 });
-			return result.code === 0 ? result.stdout : undefined;
+	/** Git state of the working directory's repository and of every other repository (or worktree) a checkpoint file is in. */
+	async function projectFacts(cwd: string, paths: string[]): Promise<ProjectFacts> {
+		const git = async (dir: string, ...args: string[]) => {
+			try {
+				const result = await pi.exec("git", ["-C", dir, ...args], { timeout: 5_000 });
+				return result.code === 0 ? result.stdout : undefined;
+			} catch {
+				return undefined; // Not fatal: the checkpoint simply has fewer recorded facts.
+			}
 		};
-		try {
-			if ((await git("rev-parse", "--is-inside-work-tree"))?.trim() !== "true") return facts;
-			facts.branch = (await git("rev-parse", "--abbrev-ref", "HEAD"))?.trim();
-			facts.head = (await git("rev-parse", "--short", "HEAD"))?.trim();
-			const status = await git("status", "--porcelain=v1", "--untracked-files=normal");
-			if (status !== undefined) facts.changed = status.split("\n").filter(Boolean);
-		} catch {
-			// Not fatal: the checkpoint simply has fewer recorded facts.
-		}
-		return facts;
+		const roots = await Promise.all(gitProbeDirs(cwd, paths).slice(0, MAX_GIT_PROBES).map(async (dir) => (await git(dir, "rev-parse", "--show-toplevel"))?.trim()));
+		const unique = [...new Set(roots.filter((root): root is string => !!root))].slice(0, MAX_GIT_REPOS);
+		const repos = await Promise.all(
+			unique.map(async (root): Promise<RepoFacts> => {
+				const [branch, head, status] = await Promise.all([
+					git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+					git(root, "rev-parse", "--short", "HEAD"),
+					git(root, "status", "--porcelain=v1", "--untracked-files=normal"),
+				]);
+				const name = branch?.trim();
+				// roots[0] is the working directory's probe (gitProbeDirs puts it first).
+				return { root, workingDirectory: root === roots[0], branch: name === "HEAD" ? undefined : name, head: head?.trim(), changed: status?.split("\n").filter(Boolean) };
+			}),
+		);
+		return { cwd, repos };
 	}
 
 	// ---------------------------------------------------------------- session lifecycle
@@ -457,11 +471,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 				input,
 				files,
 				references,
-				facts: await projectFacts(ctx.cwd),
+				facts: await projectFacts(ctx.cwd, [...files.map((file) => file.absolute), ...references]),
 				createdAt: new Date(),
 				sessionFile,
 				rotation: state.rotations,
 				contextTokens: ctx.getContextUsage()?.tokens ?? undefined,
+				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+				thinking: pi.getThinkingLevel(),
 			});
 			const path = checkpointPathFor(sessionFile);
 			if (path) {

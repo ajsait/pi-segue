@@ -20,7 +20,8 @@ same terminal and hands it the checkpoint, so the work carries on, unattended, a
   point: the request arrives between steps, never during a tool call.
 - **Checked, not trusted.** A checkpoint is accepted only if the files the agent says it updated exist and were
   modified after the request, required project checkpoint files are among them, and the handoff note is
-  substantial. pi-segue adds facts it records itself (branch, HEAD, `git status`).
+  substantial. pi-segue adds facts it records itself: the model and thinking level, and branch, HEAD and
+  `git status` for the working directory and for every other repository or worktree the checkpoint names.
 - **Stops when it should.** The agent reports `continue`, `complete` or `blocked`; only `continue` rotates.
   After `complete` or `blocked` nothing continues on its own; your next message re-arms automatic rotation.
   Rotations are capped per chain, a loop guard catches checkpoints that are too large, and Escape cancels.

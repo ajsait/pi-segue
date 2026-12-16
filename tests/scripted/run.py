@@ -386,6 +386,29 @@ def scenario_project_file(run):
     return "project checkpoint file required and recorded"
 
 
+def scenario_worktree(run):
+    """Work spans the project and a second worktree: the checkpoint records git state for both, and the
+    model and thinking level in use."""
+    slice_dir = f"{run.root}/slice"
+    subprocess.run(["git", "worktree", "add", "-q", "-b", "slice", slice_dir], cwd=run.project, check=True)
+    open(f"{slice_dir}/NOTES.md", "w").write("slice work in progress\n")
+    slice_head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=slice_dir, capture_output=True, text=True, check=True).stdout.strip()
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 6.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    doc = open(sorted(glob.glob(f"{run.sessions}/**/*.segue.md", recursive=True))[0]).read()
+    expect("- Git (working directory): " in doc and "steps.log" in doc, f"working-directory git facts missing:\n{doc}")
+    slice_real = os.path.realpath(slice_dir)
+    expect(f"- Git {slice_real}: slice @ {slice_head}" in doc, f"second worktree not recorded:\n{doc}")
+    expect("?? NOTES.md" in doc, f"second worktree's uncommitted file not recorded:\n{doc}")
+    expect("- Model when checkpointed: segue-test/scripted · thinking high" in doc, f"model/thinking not recorded:\n{doc}")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 7)], f"steps {run.steps()}")
+    return "both worktrees and the model recorded in the checkpoint"
+
+
 def scenario_project_missing(run):
     """A required project checkpoint file that is not updated blocks the rotation."""
     run.prompt("/segue on")
@@ -717,6 +740,7 @@ SCENARIOS = {
     "loop-late": (scenario_loop_late, {"env": {"BASE_AFTER_ROTATION": "17000"}}),
     "max": (scenario_max, {"steps": 24, "config": {"threshold": "20k", "maxRotations": 2}}),
     "project-file": (scenario_project_file, {"steps": 6, "project_config": {"checkpointFiles": ["CHECKPOINT.md"]}}),
+    "worktree": (scenario_worktree, {"steps": 6, "env": {"SEGUE_EXTRA_REFERENCE": f"{OUT}/worktree/slice/NOTES.md"}}),
     "project-missing": (scenario_project_missing, {"project_config": {"checkpointFiles": ["docs/STATE.md"]}}),
     "off": (scenario_off, {"steps": 8}),
     "abort": (scenario_abort, {"env": {}}),

@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.3.
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 34 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~1130 lines incl. helpers and comments), unit tests, 35 scripted RPC
 scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -16,6 +16,30 @@ scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live st
 - Released **v0.1.0**, **v0.2.0** and **v0.3.0** (GitHub releases and tags). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## Unreleased slice (branch `fix/checkpoint-facts`): checkpoint facts for worktrees, model and thinking
+
+From user feedback after a 23-rotation live chain (vial, `openai-codex/gpt-6.3-astra`, threshold ~205k). The
+session files (`~/.pi/agent/sessions/--Users-alvi.sait-Developer-vial--/`) were read to check each claim
+before changing anything:
+
+- Model and thinking were restored in all 23 rotations (carry entry = first assistant message's model; `high`).
+  The later `medium` was the user's own switch. Not a bug, but the checkpoint didn't record them, and the
+  last note said "Stay Astra high" after the switch. **Fixed:** `- Model when checkpointed: provider/id · thinking X`.
+- Git facts covered only Pi's working directory (`vial` main, 1 changed file); the work was in `vial-sw02`
+  and `vial-private`, both named in the checkpoint, and the next agent re-derived them with
+  `git worktree list`. **Fixed:** facts per distinct `git rev-parse --show-toplevel` of the working directory
+  and of each updated/referenced file's directory (≤24 probes, ≤8 repos, 5 s timeouts, failures skipped).
+  The working directory's repo is marked explicitly (cwd may be a subdirectory or a symlink, e.g. `/tmp`).
+- Not changed: background jobs (the note covered them; no lost job seen), resume cost (50–93k tokens by the
+  10th reply, mostly the project's own recovery prompt and reading list), freshness check (the recovery
+  prompt already says to verify), quota (not in the extension API), telemetry (no requirement yet).
+
+Verified 2026-12-17 on Pi 1.10.0, macOS: typecheck; unit 16/16 (3 new: model line, per-repo git rendering,
+probe dirs), **red** first (missing exports); new scripted `worktree` (a real `git worktree` with an
+untracked file, referenced by the checkpoint): **red** with the old `index.ts`/`lib/checkpoint.ts` (stashed),
+green after; full scripted 35/35 passed; TUI 7/7 passed. Live run: not run (the change only adds lines to the
+checkpoint document; the scripted run exercises the same code path in a real Pi).
 
 ## 0.3.0 slice (PR #4): final reply, blocked/complete re-arm, extension input
 

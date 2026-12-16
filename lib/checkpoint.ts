@@ -2,7 +2,7 @@
 // the model's claim is accepted only if the files it names exist and were modified after
 // the checkpoint was requested, and the note is long enough to be a real handoff.
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { MAX_NOTE_CHARS } from "./config.ts";
 
 export type CheckpointStatus = "continue" | "complete" | "blocked";
@@ -107,11 +107,30 @@ function isInside(path: string, dir: string): boolean {
 	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
-export interface ProjectFacts {
-	cwd: string;
+export interface RepoFacts {
+	/** Repository or worktree root (git rev-parse --show-toplevel). */
+	root: string;
+	/** The repository containing the working directory. */
+	workingDirectory?: boolean;
 	branch?: string;
 	head?: string;
 	changed?: string[];
+}
+
+export interface ProjectFacts {
+	cwd: string;
+	/** The working directory's repository first (if any), then each other repository a checkpoint file is in. */
+	repos: RepoFacts[];
+}
+
+/** Directories to look for git repositories in: the working directory, then each named file's directory. */
+export function gitProbeDirs(cwd: string, paths: string[]): string[] {
+	const dirs = [resolve(cwd)];
+	for (const path of paths) {
+		const dir = dirname(isAbsolute(path) ? path : resolve(cwd, path));
+		if (!dirs.includes(dir)) dirs.push(dir);
+	}
+	return dirs;
 }
 
 export function renderCheckpointDocument(opts: {
@@ -123,6 +142,9 @@ export function renderCheckpointDocument(opts: {
 	sessionFile?: string;
 	rotation: number;
 	contextTokens?: number;
+	/** provider/id of the model in use. */
+	model?: string;
+	thinking?: string;
 }): string {
 	const { input, files, facts } = opts;
 	const lines = [
@@ -135,12 +157,15 @@ export function renderCheckpointDocument(opts: {
 	];
 	if (opts.sessionFile) lines.push(`- Previous conversation: ${opts.sessionFile}`);
 	if (opts.contextTokens != null) lines.push(`- Context when checkpointed: ${opts.contextTokens} tokens`);
-	if (facts.branch || facts.head) lines.push(`- Git: ${facts.branch ?? "(detached)"} @ ${facts.head ?? "?"}`);
-	if (facts.changed) {
-		const shown = facts.changed.slice(0, 30);
-		lines.push(`- Uncommitted changes (git status, recorded by pi-segue): ${facts.changed.length === 0 ? "none" : facts.changed.length}`);
-		for (const entry of shown) lines.push(`  - \`${entry}\``);
-		if (facts.changed.length > shown.length) lines.push(`  - … ${facts.changed.length - shown.length} more`);
+	if (opts.model) lines.push(`- Model when checkpointed: ${opts.model}${opts.thinking ? ` · thinking ${opts.thinking}` : ""}`);
+	for (const repo of facts.repos) {
+		const label = repo.workingDirectory ? "(working directory)" : repo.root;
+		lines.push(`- Git ${label}: ${repo.branch ?? "(detached)"} @ ${repo.head ?? "?"}`);
+		if (!repo.changed) continue;
+		const shown = repo.changed.slice(0, 30);
+		lines.push(`  - Uncommitted changes (git status, recorded by pi-segue): ${repo.changed.length === 0 ? "none" : repo.changed.length}`);
+		for (const entry of shown) lines.push(`    - \`${entry}\``);
+		if (repo.changed.length > shown.length) lines.push(`    - … ${repo.changed.length - shown.length} more`);
 	}
 	if (files.length) {
 		lines.push(`- Checkpoint files updated by the agent:`);

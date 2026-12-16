@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- The checkpoint records git state (branch, HEAD, `git status`) for every repository or worktree that holds a
+  file the checkpoint names, not only the working directory. Work in a separate worktree was missing from the
+  recorded facts.
+- The checkpoint records the model and thinking level in use, so the next conversation sees the current
+  setting rather than an older one mentioned in the note.
+
 ## [0.3.0] - 2026-12-16
 
 - Fix: reaching the threshold with the agent's final reply (an answer or a question for the user, no tool
