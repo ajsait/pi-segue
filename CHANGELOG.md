@@ -6,6 +6,9 @@
   rotation is cancelled and paused, and `/segue now` retries.
 - Loop guard: a fresh session that reaches the threshold within its first 3 turns (not only the first) pauses
   automatic rotation instead of rotating every couple of steps.
+- Fix: user messages sent around a rotation are no longer lost or run with every tool blocked. Input after
+  the checkpoint is delivered to the new conversation as a user message. A message Pi had already queued
+  postpones the rotation until the agent has handled it. `/segue off` now also cancels a pending rotation.
 
 ## [0.1.0] - 2026-12-16
 

@@ -79,8 +79,8 @@ class Run:
         self.proc.stdin.write((json.dumps(cmd) + "\n").encode())
         self.proc.stdin.flush()
 
-    def prompt(self, text):
-        self.send({"type": "prompt", "message": text})
+    def prompt(self, text, behavior=None):
+        self.send({"type": "prompt", "message": text, **({"streamingBehavior": behavior} if behavior else {})})
 
     def wait_quiet(self, quiet=3.0, timeout=120):
         end = time.time() + timeout
@@ -90,6 +90,14 @@ class Run:
             if time.time() - self.last_event > quiet:
                 return
         raise Failure("timed out waiting for Pi to go quiet")
+
+    def wait_notification(self, needle, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if any(needle in n for n in self.notifications):
+                return True
+            time.sleep(0.1)
+        return False
 
     def close(self):
         try:
@@ -406,6 +414,41 @@ def scenario_kickoff_error(run):
     return f"recovery run failed, Pi stayed in the new session, continue finished the work ({len(files) - 1} rotations)"
 
 
+def queued_input(when, behavior, rotates=True):
+    """The user sends a message around the checkpoint (when: start | end of segue_checkpoint, or
+    write = during the checkpoint turn). It must reach a conversation that can act on it: never a
+    turn whose tools are all blocked, and never lost."""
+    def scenario(run):
+        state = {"sent": False}
+        event = {"start": "tool_execution_start", "end": "tool_execution_end", "write": "tool_execution_start"}[when]
+        tool = "write" if when == "write" else "segue_checkpoint"
+
+        def on_event(ev):
+            if not state["sent"] and ev.get("type") == event and ev.get("toolName") == tool:
+                state["sent"] = True
+                run.prompt("USER_NOTE please also keep going", behavior)
+
+        run.on_event = on_event
+        run.prompt("/segue on")
+        run.wait_quiet(1)
+        run.prompt("Do the task: steps 1 to 8.")
+        run.wait_quiet(4)
+        files = run.session_files()
+        expect(state["sent"], "never reached the checkpoint")
+        if rotates:
+            expect(len(files) >= 2, f"no rotation ({run.notifications})")
+        else:
+            expect(len(files) == 1, f"rotated although the switch was cancelled ({len(files)} sessions)")
+        blocked = sum(run.text_of(entries).count("about to rotate") for _, entries in files)
+        expect(blocked == 0, f"{blocked} tool call(s) blocked: the user's message ran in a dead turn")
+        users = [(i, e) for i, (_, entries) in enumerate(files) for e in entries
+                 if e.get("type") == "message" and e["message"].get("role") == "user" and "USER_NOTE" in run.text_of([e])]
+        expect(len(users) == 1, f"USER_NOTE delivered {len(users)} times ({run.notifications})")
+        expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
+        return f"{behavior} at {when}: delivered once in session {users[0][0] + 1}, no blocked turn, steps once each"
+    return scenario
+
+
 def scenario_resume_old(run):
     """Re-opening a rotated-out session does not resume automation there."""
     run.prompt("/segue on")
@@ -457,7 +500,7 @@ def scenario_compaction(run):
 def scenario_capped(run):
     """A threshold above the compaction trigger is capped so rotation happens before compaction."""
     run.prompt("/segue on")
-    run.wait_quiet(1)
+    expect(run.wait_notification("pi-segue on"), f"no response to /segue on: {run.notifications}")
     expect(any("capped" in n for n in run.notifications), f"no cap notice: {run.notifications}")
     run.prompt("Do the task: steps 1 to 16.")
     run.wait_quiet(4)
@@ -484,6 +527,11 @@ SCENARIOS = {
     "abort": (scenario_abort, {"env": {}}),
     "error": (scenario_error, {"env": {"FAIL_ON_REQUEST": "1"}}),
     "kickoff-error": (scenario_kickoff_error, {"steps": 8, "env": {"FAIL_ON_KICKOFF": "1"}}),
+    "steer-end": (queued_input("end", "steer"), {"steps": 8}),
+    "steer-start": (queued_input("start", "steer"), {"steps": 8}),
+    "followup-write": (queued_input("write", "followUp"), {"steps": 8}),
+    "steer-write": (queued_input("write", "steer"), {"steps": 8}),
+    "steer-cancelled": (queued_input("end", "steer", rotates=False), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
     "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),

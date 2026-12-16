@@ -4,8 +4,8 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, publ
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 20 scripted RPC
-scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
+MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 25 scripted RPC
+scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -19,7 +19,7 @@ scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research 
 
 ## Unreleased slice (branch `improvements`)
 
-Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 20/20 scripted RPC scenarios, 4/4 TUI variants.
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 25/25 scripted RPC scenarios (two full runs), 5/5 TUI variants.
 
 - **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
   `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
@@ -30,6 +30,20 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 20/20 scripted R
 - **Failed recovery evidence.** Scripted `kickoff-error`: the recovery run errors in the new session; Pi stays up
   there and "continue" finishes the work with no duplicates. `sendMessage` rejection itself is not reachable
   through documented APIs (`before_agent_start` errors are swallowed; provider/auth failures become error turns).
+
+- **Fixed: user input around a rotation.** Before: a steer sent while `segue_checkpoint` ran, or a follow-up
+  queued during the checkpoint turn, ran in a turn with every tool blocked (scripted `steer-start`,
+  `followup-write`: 2 blocked calls each); a steer sent as the checkpoint completed was **lost** (`steer-end`).
+  Now input after the checkpoint is held (`input` event) and sent to the new session as a user message; an
+  already-queued message postpones the rotation (new `postponed` phase) and the checkpoint is re-requested.
+  A first fix took the held input before `newSession()` and still lost `steer-end` (input arrives during the
+  switch; RPC showed `disposition: handled`); it is now taken inside `withSession`. `steer-cancelled`: held
+  input reaches the current session when the switch is cancelled. `/segue off` cancels a pending rotation.
+  TUI `typing`: 4 messages typed into the real editor during 4 rotations, each delivered once, none blocked.
+  All 4 landed while checkpointing: the post-checkpoint window is milliseconds, so the hold path itself is
+  proven over RPC only.
+- Harness: the scripted model keeps a checkpoint request pending across user messages (as a real model
+  would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
 
 ## Next steps (if continuing)
 
@@ -56,7 +70,7 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
 | 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing`, `error` (provider error in the checkpoint turn → paused, `/segue now` rotates) |
 | 12 | Failed recovery handling | PASS | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop`, `loop-late` (fresh session too close to the threshold → paused); `kickoff-error` (recovery run fails → Pi stays in the new session, "continue" resumes, no duplicates). The `sendMessage` rejection branch stays untested: not reachable through documented APIs |
-| 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run |
+| 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run; user input during a rotation is delivered once and never to a blocked turn (scripted `steer-*`, `followup-write`, TUI `typing`) |
 | 14 | Pending approval preserved | PASS | live run 3: `blocked`, no rotation, M6 never started; live run 4: approval constraint (only in the prompt) carried through 4 checkpoints, M6 never started; run 5: approval given → recorded in checkpoint |
 | 15 | Completed-task detection | PASS | scripted `complete`, `manual`; live run 2 (`complete` at the second crossing → no rotation) |
 | 16 | No duplicate execution | PASS | steps.log exactly once per step in every scripted/TUI scenario; rotation token makes stale dispatches no-ops |

@@ -149,6 +149,11 @@ If the agent stops without a valid checkpoint, it gets two reminders; invalid ch
 reasons (three tries). After that the rotation is abandoned and you are told why. The session is never
 replaced without a valid checkpoint. Design records: `docs/decisions.md`; research: `docs/research.md`.
 
+Typing while it rotates is safe. A message you send after the checkpoint is saved goes to the new conversation
+as your own message, right after the recovery prompt. A message Pi had already queued (a follow-up, for
+example) is handled first, and then the agent checkpoints again. If the rotation doesn't happen, your message
+goes to the current conversation instead.
+
 ## Orca
 
 - Each rotation is a new Pi session, so Orca lists the pane's agent under a new Orca session id, as it does for
@@ -201,8 +206,8 @@ changes Pi settings, models or compaction.
 ```sh
 npm install                       # dev types only
 npm run check && npm test         # typecheck + unit tests
-python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (20 scenarios, ~20 s)
-tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/without Lull and Orca extensions
+python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (25 scenarios, ~30 s)
+tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/without Lull and Orca extensions, typing during rotations
 tests/live/make-task.sh DIR       # disposable project with a real multi-milestone task for live runs
 ```
 

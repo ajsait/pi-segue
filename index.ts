@@ -17,7 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { StringEnum } from "@earendil-works/pi-ai";
+import { StringEnum, type ImageContent, type TextContent } from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
@@ -76,9 +76,14 @@ interface Carry {
 type Phase =
 	| { kind: "watching" }
 	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number }
-	| { kind: "ready"; kickoff: string; checkpointPath?: string }
-	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string }
+	| { kind: "ready"; kickoff: string; checkpointPath?: string; manual: boolean }
+	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string; manual: boolean }
+	/** A user message arrived after the checkpoint: let the agent handle it, then checkpoint again. */
+	| { kind: "postponed"; manual: boolean }
 	| { kind: "paused"; reason: string };
+
+/** User input submitted while a rotation is pending, delivered to the next conversation. */
+type HeldInput = { text: string; images?: ImageContent[] };
 
 type SegueDetails = { kind: "request" | "reminder" | "kickoff"; summary: string };
 
@@ -91,6 +96,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	/** Context tokens at the first turn of a recovered conversation. */
 	let recoveredBase: number | undefined;
 	let lastCheckpointPath: string | undefined;
+	let held: HeldInput[] = [];
 
 	function newChain(): ChainState {
 		return { enabled: false, rotations: 0, chainId: randomUUID() };
@@ -121,7 +127,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	function updateStatus(ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
 		let text: string | undefined;
-		if (phase.kind === "requested") text = "↻ checkpointing";
+		if (phase.kind === "requested" || phase.kind === "postponed") text = "↻ checkpointing";
 		else if (phase.kind === "ready" || phase.kind === "rotating") text = "↻ rotating";
 		else if (state.enabled && phase.kind === "paused") text = "↻ paused";
 		else if (state.enabled) {
@@ -155,6 +161,25 @@ export default function piSegue(pi: ExtensionAPI): void {
 		setToolActive(false);
 		notify(ctx, `pi-segue: ${reason}`, level);
 		updateStatus(ctx);
+		releaseHeld(ctx);
+	}
+
+	function heldContent(items: HeldInput[]): string | (TextContent | ImageContent)[] {
+		const text = items.map((item) => item.text).join("\n\n");
+		const images = items.flatMap((item) => item.images ?? []);
+		return images.length ? [{ type: "text", text }, ...images] : text;
+	}
+
+	/** The rotation is not happening after all: deliver held input to this conversation. */
+	function releaseHeld(ctx: ExtensionContext): void {
+		if (!held.length) return;
+		const content = heldContent(held);
+		held = [];
+		try {
+			pi.sendUserMessage(content, ctx.isIdle() ? { expandPromptTemplates: true } : { deliverAs: "followUp", expandPromptTemplates: true });
+		} catch (error) {
+			notify(ctx, `pi-segue: could not deliver your queued message (${error instanceof Error ? error.message : String(error)}); please send it again.`, "error");
+		}
 	}
 
 	function requestMessage(reason: string) {
@@ -245,6 +270,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 
 	pi.on("turn_end", (event, ctx) => {
 		turnsThisSession++;
+		if (phase.kind === "postponed" && event.outcome === "completed") {
+			// The agent has seen the user's late message; checkpoint again with it in mind.
+			startRequest(phase.manual);
+			updateStatus(ctx);
+			const reason = "Rotation resumed: the previous checkpoint was made before the user's latest message.";
+			return { entries: [...event.entries, { type: "custom_message" as const, ...requestMessage(reason) }], continue: true };
+		}
 		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
 		const tokens = ctx.getContextUsage()?.tokens;
 		const t = threshold(ctx);
@@ -286,22 +318,42 @@ export default function piSegue(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_settled", (event, ctx) => {
-		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready")) {
+		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready" || phase.kind === "postponed")) {
 			pause(ctx, "rotation cancelled because the run was interrupted. Run /segue now to retry.", "info");
 			return;
 		}
 		// Still waiting at settle means the run ended without our continuation (a provider error,
 		// for example): agent_before_settle only sees completed runs. Don't stay stuck waiting.
-		if (phase.kind === "requested") {
+		if (phase.kind === "requested" || phase.kind === "postponed") {
 			pause(ctx, "rotation cancelled because the run failed before a checkpoint was saved. Run /segue now to retry.", "error");
 			return;
 		}
 		if (phase.kind !== "ready") return;
 		const token = randomUUID();
-		phase = { kind: "rotating", token, kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+		phase = { kind: "rotating", token, kickoff: phase.kickoff, checkpointPath: phase.checkpointPath, manual: phase.manual };
 		updateStatus(ctx);
 		// Deferred by Pi until all agent_settled handlers finish; runs as a command (ADR-0002).
 		pi.sendUserMessage(`/segue __rotate ${token}`, { expandPromptTemplates: true });
+	});
+
+	// User input submitted while a rotation is pending would otherwise land in a turn whose tools are
+	// blocked, or be dropped by the session replacement: hold it for the next conversation.
+	pi.on("input", (event, ctx) => {
+		if (phase.kind !== "ready" && phase.kind !== "rotating") return;
+		held.push({ text: event.text, images: event.images });
+		notify(ctx, "pi-segue: the session is rotating; your message will be sent in the new conversation.");
+		return { action: "handled" as const };
+	});
+
+	// A user message Pi had already queued (a follow-up, or a steer sent while the checkpoint tool
+	// ran) arrives after the checkpoint: the checkpoint is stale. Let the agent handle the message
+	// with its tools, then checkpoint again at the next turn end.
+	pi.on("message_end", (event, ctx) => {
+		if (phase.kind !== "ready" || event.message.role !== "user") return;
+		phase = { kind: "postponed", manual: phase.manual };
+		notify(ctx, "pi-segue: a message arrived after the checkpoint; the agent handles it first, then checkpoints again.");
+		updateStatus(ctx);
+		releaseHeld(ctx);
 	});
 
 	// Once a checkpoint is saved, nothing may change the project before the rotation.
@@ -382,7 +434,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 			}
 
 			const kickoff = buildKickoff(c.recoveryPrompt, { path, document });
-			phase = { kind: "ready", kickoff, checkpointPath: path };
+			phase = { kind: "ready", kickoff, checkpointPath: path, manual: phase.manual };
 			setToolActive(false);
 			updateStatus(ctx);
 			return {
@@ -400,7 +452,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 		await ctx.waitForIdle();
 		if (ctx.hasPendingMessages()) {
 			// The user queued input; let it run and retry at the next settle.
-			phase = { kind: "ready", kickoff: phase.kickoff, checkpointPath: phase.checkpointPath };
+			phase = { kind: "ready", kickoff: phase.kickoff, checkpointPath: phase.checkpointPath, manual: phase.manual };
 			return;
 		}
 		const { kickoff, checkpointPath } = phase;
@@ -436,6 +488,16 @@ export default function piSegue(pi: ExtensionAPI): void {
 						const failed = (error: unknown) => notify(next, `pi-segue: recovery prompt failed: ${error instanceof Error ? error.message : String(error)}. The checkpoint is at ${checkpointPath ?? "the previous session"}.`, "error");
 						if (next.mode === "print") await sent.catch(failed);
 						else void sent.catch(failed);
+						// Taken here, not before newSession(): input can still arrive (and be held) while the
+						// session is being replaced.
+						const userInput = held;
+						held = [];
+						if (userInput.length) {
+							// A real user message (not part of the kickoff), so it carries the user's authority.
+							void next
+								.sendUserMessage(heldContent(userInput), { deliverAs: "steer", expandPromptTemplates: true })
+								.catch((error: unknown) => notify(next, `pi-segue: could not deliver your message to the new conversation (${error instanceof Error ? error.message : String(error)}); please send it again.`, "error"));
+						}
 					} catch (error) {
 						notify(next, `pi-segue: could not submit the recovery prompt: ${error instanceof Error ? error.message : String(error)}`, "error");
 					}
@@ -473,7 +535,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 		const usage = ctx.getContextUsage();
 		const t = threshold(ctx);
 		const phaseText =
-			phase.kind === "paused" ? `paused (${phase.reason})` : phase.kind === "requested" ? "waiting for checkpoint" : phase.kind === "watching" ? "watching" : "rotating";
+			phase.kind === "paused" ? `paused (${phase.reason})` : phase.kind === "requested"
+					? "waiting for checkpoint"
+					: phase.kind === "postponed"
+						? "handling a late message, then checkpointing again"
+						: phase.kind === "watching"
+							? "watching"
+							: "rotating";
 		const lines = [
 			`pi-segue: ${state.enabled ? "on" : "off"} · ${phaseText}`,
 			t
@@ -510,15 +578,17 @@ export default function piSegue(pi: ExtensionAPI): void {
 				}
 				case "off":
 					state.enabled = false;
-					if (phase.kind === "requested" || phase.kind === "ready") {
+					if (phase.kind !== "watching" && phase.kind !== "paused") {
+						// Cancels a pending rotation too: a queued __rotate dispatch is a no-op once the phase changes.
 						phase = { kind: "watching" };
 						setToolActive(false);
+						releaseHeld(ctx);
 					}
 					persist();
 					notify(ctx, "pi-segue off: no automatic rotation in this conversation.");
 					break;
 				case "now": {
-					if (phase.kind === "rotating" || phase.kind === "ready") {
+					if (phase.kind === "rotating" || phase.kind === "ready" || phase.kind === "postponed") {
 						notify(ctx, "pi-segue: a rotation is already pending.");
 						return;
 					}

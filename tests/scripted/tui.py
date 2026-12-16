@@ -25,7 +25,7 @@ class Failure(Exception):
 
 
 class Pi:
-    def __init__(self, name, companions=(), steps=24, cols=120, rows=50):
+    def __init__(self, name, companions=(), steps=24, cols=120, rows=50, env_override=None):
         self.root = os.path.join(OUT, name)
         self.agent, self.project, self.sessions = (os.path.join(self.root, d) for d in ("agent", "project", "sessions"))
         os.makedirs(f"{self.agent}/extensions")
@@ -45,6 +45,7 @@ class Pi:
         self.stream = pyte.ByteStream(self.screen)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ORCA_", "PI_SESSION", "PI_CODING_AGENT"))}
         env.update(PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", TERM="xterm-256color", SEGUE_SCENARIO="task", TASK_STEPS=str(steps))
+        env.update(env_override or {})
         if "orca" in companions:
             # Orca's extensions only activate inside an Orca pane; give them a pane identity with
             # no reachable hook endpoint so they run their normal code paths without reporting anywhere.
@@ -110,7 +111,63 @@ class Pi:
                 time.sleep(0.1)
 
 
+def footer(pi):
+    lines = [line for line in pi.text().splitlines() if line.strip()]
+    return "\n".join(lines[-3:])
+
+
+def run_typing():
+    """The user types into the real editor while pi-segue is checkpointing or rotating. Every
+    message must reach a conversation exactly once, never a turn whose tools are blocked."""
+    pi = None
+    start = time.time()
+    try:
+        pi = Pi("typing", env_override={"RESPONSE_DELAY_MS": "400"})
+        pi.type("/segue on")
+        pi.wait_for("pi-segue on", 10)
+        pi.type("Do the task: steps 1 to 24.")
+        sent, last = [], None
+        end = time.time() + 240
+        while time.time() < end and "ALL_DONE" not in pi.text():
+            pi.pump(0.05)
+            status = "rotating" if "↻ rotating" in footer(pi) else "checkpointing" if "↻ checkpointing" in footer(pi) else None
+            if status and status != last and len(sent) < 8:
+                note = f"USER_NOTE_{len(sent) + 1}"
+                os.write(pi.fd, f"{note}\r".encode())
+                sent.append((note, status))
+            last = status
+        pi.pump(2)
+        if not pi.alive():
+            raise Failure("pi exited")
+        if "ALL_DONE" not in pi.text():
+            raise Failure("task did not finish")
+        files = sorted(glob.glob(f"{pi.sessions}/*.jsonl"))
+        entries = [json.loads(l) for f in files for l in open(f) if l.strip()]
+        users = [json.dumps(e["message"]) for e in entries if e.get("type") == "message" and e["message"].get("role") == "user"]
+        for note, _ in sent:
+            n = sum(f'{note}"' in u or f"{note}\\n" in u for u in users)
+            if n != 1:
+                raise Failure(f"{note} delivered {n} times (sent: {sent})")
+        blocked = sum(json.dumps(e).count("about to rotate") for e in entries)
+        if blocked:
+            raise Failure(f"{blocked} tool call(s) blocked (sent: {sent})")
+        steps = [l.strip() for l in open(f"{pi.project}/steps.log")]
+        if steps != [f"step-{k}" for k in range(1, 25)]:
+            raise Failure(f"steps {steps}")
+        if len(sent) < 4:
+            raise Failure(f"only {len(sent)} messages typed during rotations: {sent}")
+        kinds = ", ".join(f"{sum(s == k for _, s in sent)} while {k}" for k in ("checkpointing", "rotating"))
+        return "typing", True, f"{len(files) - 1} rotations; {len(sent)} typed messages ({kinds}) each delivered once, none blocked; 24 steps once each ({time.time() - start:.0f}s)"
+    except Exception as error:
+        return "typing", False, f"{type(error).__name__}: {error}"
+    finally:
+        if pi:
+            pi.close()
+
+
 def run_variant(name):
+    if name == "typing":
+        return run_typing()
     companions = {"plain": (), "lull": ("lull",), "orca": ("orca",), "orca+lull": ("orca", "lull")}[name]
     if "lull" in companions and not os.path.isfile(f"{LULL}/index.ts"):
         return name, None, f"pi-lull not found at {LULL} (set PI_LULL_DIR)"
@@ -150,9 +207,9 @@ def run_variant(name):
 
 
 def main():
-    names = sys.argv[1:] or ["plain", "lull", "orca", "orca+lull"]
+    names = sys.argv[1:] or ["plain", "lull", "orca", "orca+lull", "typing"]
     print(f"pi {subprocess.run(['pi', '--version'], capture_output=True, text=True).stdout.strip()} · TUI")
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         results = list(pool.map(run_variant, names))
     failed = 0
     for name, ok, detail in results:

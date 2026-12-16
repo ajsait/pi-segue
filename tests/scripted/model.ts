@@ -49,7 +49,14 @@ function decide(messages: any[]): Block[] | "fail" {
 		}
 	}
 
-	const isRequest = lastUserText.startsWith("[pi-segue]") && !lastUserText.includes("<checkpoint");
+	// A checkpoint request stays pending until it is answered, even if the user writes in between
+	// (as a real model would still see the request in its context).
+	const isSegueRequest = (m: any) => textOf(m).startsWith("[pi-segue]") && !textOf(m).includes("<checkpoint");
+	const reqIdx = messages.findLastIndex(isSegueRequest);
+	const sinceReq = reqIdx >= 0 ? messages.slice(reqIdx + 1) : [];
+	const answered = sinceReq.some((m) => m.role === "toolResult" && /Checkpoint saved|Recorded \(|rotation cancelled/.test(textOf(m)));
+	const isRequest = reqIdx >= 0 && !answered;
+	const reqResult = sinceReq.filter((m) => m.role === "toolResult").at(-1);
 	if (lastUserText.includes("<checkpoint") && sinceUser.length === 0 && process.env.FAIL_ON_KICKOFF === "1" && !failedKickoff) {
 		failedKickoff = true;
 		return "fail";
@@ -65,8 +72,8 @@ function decide(messages: any[]): Block[] | "fail" {
 		if (SCENARIO === "complete" || SCENARIO === "blocked") {
 			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: SCENARIO, note: `Task ${SCENARIO}. DONE_THROUGH=${done}` } }];
 		}
-		const wrote = sinceUser.some((m) => m.role === "assistant" && m.content?.some((p: any) => p.type === "toolCall" && p.name === "write"));
-		const rejected = lastResult?.isError && textOf(lastResult).includes("Checkpoint rejected");
+		const wrote = sinceReq.some((m) => m.role === "assistant" && m.content?.some((p: any) => p.type === "toolCall" && p.name === "write"));
+		const rejected = reqResult?.isError && textOf(reqResult).includes("Checkpoint rejected");
 		if (SCENARIO === "invalid") {
 			// Always claims a checkpoint file it never wrote.
 			return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note: "x".repeat(300), updated: ["NEVER_WRITTEN.md"] } }];
@@ -141,6 +148,8 @@ export default function (pi: ExtensionAPI): void {
 					return;
 				}
 				let n = 0;
+				// RESPONSE_DELAY_MS: slow responses down so a test can type while a phase is visible.
+				await new Promise((r) => setTimeout(r, Number(process.env.RESPONSE_DELAY_MS ?? 0)));
 				for (const b of step) {
 					await new Promise((r) => setTimeout(r, 20));
 					const i = output.content.length;
