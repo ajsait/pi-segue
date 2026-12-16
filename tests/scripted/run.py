@@ -463,6 +463,77 @@ def queued_input(when, behavior, rotates=True):
     return scenario
 
 
+def scenario_follow_user(run):
+    """A user message during checkpointing doesn't cancel the rotation: a model that would follow the user
+    and keep working is reminded right away and checkpoints within a few turns."""
+    state = {"sent": False}
+
+    def on_event(ev):
+        if not state["sent"] and ev.get("type") == "tool_execution_start" and ev.get("toolName") == "write":
+            state["sent"] = True
+            run.prompt("Quick note: use 2-space indentation. Carry on.", "steer")
+
+    run.on_event = on_event
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 16.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(state["sent"], "never reached the checkpoint")
+    entries = files[0][1]
+    steer = next(i for i, e in enumerate(entries) if e.get("type") == "message" and "Carry on." in run.text_of([e]))
+    turns = 0
+    for e in entries[steer + 1:]:
+        m = e.get("message") or {}
+        if e.get("type") == "message" and m.get("role") == "assistant":
+            turns += 1
+            if any(p.get("type") == "toolCall" and p.get("name") == "segue_checkpoint" for p in m.get("content", [])):
+                break
+    expect(turns <= 3, f"{turns} assistant turns after the user's message before the checkpoint")
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 17)], f"steps {run.steps()}")
+    return f"checkpoint {turns} turns after the user's message; rotated; steps once each"
+
+
+def scenario_busy(run):
+    """An agent that keeps working through the checkpoint request is reminded within a few turns,
+    not only when it finally stops."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 24.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    entries = files[0][1]
+    req = next(i for i, e in enumerate(entries) if e.get("type") == "custom_message" and (e.get("details") or {}).get("kind") == "request")
+    turns = 0
+    for e in entries[req + 1:]:
+        m = e.get("message") or {}
+        if e.get("type") == "message" and m.get("role") == "assistant":
+            turns += 1
+            if any(p.get("type") == "toolCall" and p.get("name") == "segue_checkpoint" for p in m.get("content", [])):
+                break
+    expect(turns <= 8, f"{turns} assistant turns between the request and the checkpoint")
+    expect(len(files) >= 2, f"no rotation ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 25)], f"steps {run.steps()}")
+    return f"checkpoint {turns} turns after the request (reminded mid-run); steps once each"
+
+
+def scenario_busy_forever(run):
+    """An agent that ignores the request and every reminder: after 3 mid-run reminders pi-segue gives up,
+    the work carries on in this conversation, nothing is rotated."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 30.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) == 1, f"rotated without a checkpoint ({len(files)} sessions)")
+    expect(any("kept working for" in n for n in run.notifications), f"notifications {run.notifications}")
+    reminders = run.text_of(files[0][1]).count("still waiting for a checkpoint")
+    expect(reminders == 3, f"{reminders} reminders")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 31)], f"steps {run.steps()}")
+    return "3 mid-run reminders ignored -> rotation abandoned, work continued"
+
+
 def scenario_resume_old(run):
     """Re-opening a rotated-out session does not resume automation there."""
     run.prompt("/segue on")
@@ -560,6 +631,9 @@ SCENARIOS = {
     "followup-write": (queued_input("write", "followUp"), {"steps": 8}),
     "steer-write": (queued_input("write", "steer"), {"steps": 8}),
     "steer-cancelled": (queued_input("end", "steer", rotates=False), {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
+    "follow-user": (scenario_follow_user, {"scenario": "follow-user", "steps": 16}),
+    "busy": (scenario_busy, {"scenario": "busy", "steps": 24}),
+    "busy-forever": (scenario_busy_forever, {"scenario": "busy-forever", "steps": 30}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
     "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),

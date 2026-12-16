@@ -57,7 +57,13 @@ function decide(messages: any[]): Block[] | "fail" {
 	const reqIdx = messages.findLastIndex(isSegueRequest);
 	const sinceReq = reqIdx >= 0 ? messages.slice(reqIdx + 1) : [];
 	const answered = sinceReq.some((m) => m.role === "toolResult" && /Checkpoint saved|Recorded \(|rotation cancelled/.test(textOf(m)));
-	const isRequest = reqIdx >= 0 && !answered;
+	// follow-user: like a real model seen live, a user message after the request ("carry on") makes it
+	// drop the checkpoint and keep working, until a pi-segue message comes after that user message.
+	const userAfterReq = messages.findLastIndex((m) => m.role === "user" && !textOf(m).startsWith("[pi-segue]"));
+	const distracted = SCENARIO === "follow-user" && userAfterReq > reqIdx && messages.findLastIndex(isSegueRequest) < userAfterReq;
+	// busy: keeps working through the first request (seen live); a reminder makes it checkpoint.
+	const busy = (SCENARIO === "busy" && !textOf(messages[reqIdx]).includes("still waiting")) || SCENARIO === "busy-forever";
+	const isRequest = reqIdx >= 0 && !answered && !distracted && !busy;
 	const reqResult = sinceReq.filter((m) => m.role === "toolResult").at(-1);
 	if (lastUserText.includes("<checkpoint") && sinceUser.length === 0 && process.env.FAIL_ON_KICKOFF === "1" && !failedKickoff) {
 		failedKickoff = true;

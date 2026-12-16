@@ -88,5 +88,8 @@ first (for example, a single huge tool result), rotation simply happens later in
   Pi had already queued that is delivered after the checkpoint makes the checkpoint stale: the rotation is
   postponed, the agent handles the message, and the checkpoint is requested again at the next turn end. Held
   input goes to the current session if the rotation is cancelled or fails.
+- While a checkpoint is requested, the agent is reminded every 5 turns and the rotation is abandoned after 3
+  ignored reminders; a user message during checkpointing is followed by a note that it doesn't cancel the
+  rotation (`/segue off` does). Live runs showed models treating "carry on" as cancelling the checkpoint.
 - The kickoff is an extension message (not a user prompt); it grants no permissions and goes through the same
   tools and extension gates as any turn. pi-segue never answers dialogs or bypasses approval extensions.

@@ -9,6 +9,9 @@
 - Fix: user messages sent around a rotation are no longer lost or run with every tool blocked. Input after
   the checkpoint is delivered to the new conversation as a user message. A message Pi had already queued
   postpones the rotation until the agent has handled it. `/segue off` now also cancels a pending rotation.
+- An agent that keeps working through a checkpoint request is reminded every 5 turns (abandoned after 3), and
+  a user message during checkpointing is followed by a note that it doesn't cancel the rotation. Found live:
+  Haiku took a user's "carry on" as cancelling the checkpoint and ran to 5× the threshold.
 - Checkpoint validation: files in Pi's session directory (session files, earlier checkpoint documents) no
   longer count as updated checkpoint files, since Pi modifies them anyway.
 

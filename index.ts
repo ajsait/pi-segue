@@ -37,7 +37,7 @@ import {
 	type ProjectFacts,
 } from "./lib/checkpoint.ts";
 import { compactionSettings, DEFAULTS, effectiveThreshold, formatTokens, loadConfig, parseThreshold, type LoadedConfig } from "./lib/config.ts";
-import { buildCheckpointRequest, buildKickoff, buildReminder } from "./lib/prompts.ts";
+import { buildCheckpointRequest, buildKickoff, buildReminder, buildUserInterjection } from "./lib/prompts.ts";
 
 const TOOL = "segue_checkpoint";
 const MESSAGE_TYPE = "pi-segue";
@@ -48,6 +48,10 @@ const STATUS_KEY = "pi-segue";
 const MAX_REMINDERS = 2;
 /** Rejected segue_checkpoint calls before the rotation is abandoned. */
 const MAX_INVALID_CHECKPOINTS = 3;
+/** While a checkpoint is requested, remind the agent every this many turns (models were seen working on through the request). */
+const TURNS_PER_NUDGE = 5;
+/** Ignored mid-run reminders before the rotation is abandoned. */
+const MAX_NUDGES = 3;
 /** A recovered conversation that reaches the threshold within this many turns would rotate without real progress. */
 const MIN_TURNS_AFTER_ROTATION = 3;
 
@@ -75,7 +79,7 @@ interface Carry {
 
 type Phase =
 	| { kind: "watching" }
-	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number }
+	| { kind: "requested"; at: number; manual: boolean; reminders: number; invalid: number; userSpoke?: boolean; turns: number; nudges: number }
 	| { kind: "ready"; kickoff: string; checkpointPath?: string; manual: boolean }
 	| { kind: "rotating"; token: string; kickoff: string; checkpointPath?: string; manual: boolean }
 	/** A user message arrived after the checkpoint: let the agent handle it, then checkpoint again. */
@@ -188,7 +192,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	}
 
 	function startRequest(manual: boolean): void {
-		phase = { kind: "requested", at: Date.now(), manual, reminders: 0, invalid: 0 };
+		phase = { kind: "requested", at: Date.now(), manual, reminders: 0, invalid: 0, turns: 0, nudges: 0 };
 		setToolActive(true);
 	}
 
@@ -269,8 +273,32 @@ export default function piSegue(pi: ExtensionAPI): void {
 			// The agent has seen the user's late message; checkpoint again with it in mind.
 			startRequest(phase.manual);
 			updateStatus(ctx);
-			const reason = "Rotation resumed: the previous checkpoint was made before the user's latest message.";
+			const reason = "Rotation resumed: the previous checkpoint was made before the user's latest message. That message doesn't cancel the rotation: take it into account and include it in the checkpoint note if it affects the remaining work.";
 			return { entries: [...event.entries, { type: "custom_message" as const, ...requestMessage(reason) }], continue: true };
+		}
+		if (phase.kind === "requested" && event.outcome === "completed") {
+			phase.turns++;
+			let content: string | undefined;
+			let summary = "";
+			if (phase.userSpoke) {
+				phase.userSpoke = false;
+				content = buildUserInterjection();
+				summary = "the rotation continues after your message";
+			} else if (phase.turns % TURNS_PER_NUDGE === 0) {
+				if (phase.nudges >= MAX_NUDGES) {
+					pause(ctx, `the agent kept working for ${phase.turns} turns without checkpointing; rotation cancelled. Run /segue now to retry.`, "error");
+					return;
+				}
+				phase.nudges++;
+				const c = loaded.config;
+				content = buildReminder({ requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars, attempt: phase.reminders + phase.nudges });
+				summary = `checkpoint reminder after ${phase.turns} turns`;
+			}
+			if (!content) return;
+			return {
+				entries: [...event.entries, { type: "custom_message" as const, customType: MESSAGE_TYPE, content, display: true, details: { kind: "reminder", summary } satisfies SegueDetails }],
+				continue: true,
+			};
 		}
 		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
 		const tokens = ctx.getContextUsage()?.tokens;
@@ -344,7 +372,13 @@ export default function piSegue(pi: ExtensionAPI): void {
 	// ran) arrives after the checkpoint: the checkpoint is stale. Let the agent handle the message
 	// with its tools, then checkpoint again at the next turn end.
 	pi.on("message_end", (event, ctx) => {
-		if (phase.kind !== "ready" || event.message.role !== "user") return;
+		if (event.message.role !== "user") return;
+		if (phase.kind === "requested") {
+			// Remind at the end of this turn that the rotation still stands (see buildUserInterjection).
+			phase.userSpoke = true;
+			return;
+		}
+		if (phase.kind !== "ready") return;
 		phase = { kind: "postponed", manual: phase.manual };
 		notify(ctx, "pi-segue: a message arrived after the checkpoint; the agent handles it first, then checkpoints again.");
 		updateStatus(ctx);
