@@ -69,7 +69,7 @@ the new session answered `RECOVERED`; `parentSession` recorded. The highest-risk
 | Rotation cap, loop guard | No (loop protocol has a turn budget) | Debounce | `maxRotations` + post-rotation loop guard |
 | Configurable checkpoint/recovery prompts | No | No | Yes (inline or file) |
 | Model / thinking / tools preserved | Model switching feature | Yes | Yes |
-| Size, dependencies | ~2.4k lines, skills + loop | ~7.4k lines + kit | ~550 lines, none |
+| Size, dependencies | ~2.4k lines, skills + loop | ~7.4k lines + kit | ~900 lines incl. comments, none |
 
 Adapting `viniciusps2/pi-renew` would mean reversing its deliberate design choices (fraction-only
 thresholds, reminder-only trigger, default `compact` strategy) and carrying a loop framework the brief

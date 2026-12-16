@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (loca
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~600 lines incl. helpers), unit tests, 17 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 17 scripted RPC
 scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 

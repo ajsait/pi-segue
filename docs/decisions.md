@@ -9,7 +9,7 @@ specific skills/models, or are large frameworks with features outside the brief.
 repeating reminder, validates only that a file is non-empty, has no completion/blocked status or rotation
 cap, and bundles a loop protocol and skills.
 
-**Decision.** Write a single-purpose extension (~550 lines, no runtime dependencies) on documented Pi APIs.
+**Decision.** Write a single-purpose extension (~900 lines including comments, no runtime dependencies) on documented Pi APIs.
 
 **Consequences.** We own maintenance against Pi releases (mitigated by a scripted test kit that drives the
 real Pi). The public name needs a decision because `viniciusps2/pi-renew` exists.
