@@ -3,7 +3,7 @@ import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { validateCheckpoint } from "../../lib/checkpoint.ts";
+import { gitProbeDirs, renderCheckpointDocument, validateCheckpoint } from "../../lib/checkpoint.ts";
 import { compactionSettings, DEFAULTS, effectiveThreshold, loadConfig, parseThreshold } from "../../lib/config.ts";
 
 const compaction = { enabled: true, reserveTokens: 16_384 };
@@ -137,4 +137,44 @@ test("complete and blocked need only a short note", () => {
 	const { cwd } = project();
 	const result = validateCheckpoint({ status: "complete", note: "All tasks done and verified." }, { cwd, requestedAt: Date.now(), requiredFiles: [], minNoteChars: 200 });
 	assert.deepEqual(result.errors, []);
+});
+
+const baseRender = {
+	input: { status: "continue" as const, note: "Next: step 5." },
+	files: [],
+	createdAt: new Date("2026-12-17T00:00:00Z"),
+	rotation: 2,
+};
+
+test("the checkpoint records the model and thinking level in use", () => {
+	const doc = renderCheckpointDocument({ ...baseRender, facts: { cwd: "/w", repos: [] }, model: "openai-codex/gpt-6.3-astra", thinking: "medium" });
+	assert.match(doc, /- Model when checkpointed: openai-codex\/gpt-6.3-astra · thinking medium/);
+	assert.doesNotMatch(renderCheckpointDocument({ ...baseRender, facts: { cwd: "/w", repos: [] } }), /Model when checkpointed/);
+});
+
+test("the checkpoint records git state for every repository it names, working directory first", () => {
+	const doc = renderCheckpointDocument({
+		...baseRender,
+		facts: {
+			cwd: "/w/main",
+			repos: [
+				{ root: "/w/main", workingDirectory: true, branch: "main", head: "5a2402f", changed: [" M .scratch/next.md"] },
+				{ root: "/w/slice", branch: "v1-sweep", head: "d5185a8", changed: [] },
+				{ root: "/w/private", head: "9596d3c" },
+			],
+		},
+	});
+	assert.match(doc, /- Git \(working directory\): main @ 5a2402f\n {2}- Uncommitted changes \(git status, recorded by pi-segue\): 1\n {4}- ` M .scratch\/next.md`/);
+	assert.match(doc, /- Git \/w\/slice: v1-sweep @ d5185a8\n {2}- Uncommitted changes \(git status, recorded by pi-segue\): none/);
+	assert.match(doc, /- Git \/w\/private: \(detached\) @ 9596d3c\n/);
+	assert.ok(doc.indexOf("/w/slice") < doc.indexOf("/w/private"));
+});
+
+test("git is probed in the working directory and each named file's directory, once each", () => {
+	assert.deepEqual(gitProbeDirs("/w/main", ["notes.md", "/w/slice/a/x.md", "/w/slice/a/y.md", "../private/R.md", "/tmp/s.py"]), [
+		"/w/main",
+		"/w/slice/a",
+		"/w/private",
+		"/tmp",
+	]);
 });

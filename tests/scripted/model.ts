@@ -104,7 +104,9 @@ function decide(messages: any[]): Block[] | "fail" {
 		}
 		if (rejected && !(SCENARIO === "session-file" && textOf(reqResult).includes("written by Pi"))) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
 		const note = `Objective: complete steps 1..${STEPS} (each appends to steps.log and creates step-k.txt). DONE_THROUGH=${done}. Next action: run step ${done + 1}. Verification: steps.log lists each step once. No pending approvals. Checkpoint file: CHECKPOINT.md. `.padEnd(260, ".");
-		return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
+		// SEGUE_EXTRA_REFERENCE: a file elsewhere (another worktree, for example) the next conversation should read.
+		const references = ["README.md", ...(process.env.SEGUE_EXTRA_REFERENCE ? [process.env.SEGUE_EXTRA_REFERENCE] : [])];
+		return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references } }];
 	}
 
 	// A user prompt may cap the steps for this run ("steps 1 to 3", "steps up to 16").
