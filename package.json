@@ -40,7 +40,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test tests/unit/",
+    "test": "node --test tests/unit/*.test.ts",
     "test:scripted": "python3 tests/scripted/run.py",
     "test:tui": "tests/scripted/tui.sh"
   },
