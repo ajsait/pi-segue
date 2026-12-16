@@ -38,7 +38,7 @@ class Run:
         if project_config is not None:
             os.makedirs(f"{self.project}/.pi")
             json.dump(project_config, open(f"{self.project}/.pi/segue.json", "w"))
-        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", SEGUE_SCENARIO=scenario, TASK_STEPS=str(steps))
+        environ = dict(os.environ, PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", SEGUE_SCENARIO=scenario, TASK_STEPS=str(steps), SEGUE_SESSION_DIR=self.sessions)
         for key in ("PI_CODING_AGENT", "PI_SESSION_FILE", "PI_SESSION_ID"):
             environ.pop(key, None)
         environ.update(env or {})
@@ -243,6 +243,20 @@ def scenario_invalid(run):
     expect(text.count("Checkpoint rejected") >= 3, "rejections not reported to the model")
     expect(any("rejected 3 times" in n for n in run.notifications), f"notifications {run.notifications}")
     return "3 rejections, paused, no rotation"
+
+
+def scenario_session_file(run):
+    """A checkpoint that claims a Pi session file as its updated file is rejected (Pi writes it
+    anyway, so its freshness proves nothing); the corrected checkpoint rotates."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect("written by Pi itself" in run.text_of(files[0][1]), "the session-file checkpoint was not rejected")
+    expect(len(files) >= 2, f"no rotation after the corrected checkpoint ({run.notifications})")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()}")
+    return "session file rejected as checkpoint evidence; corrected checkpoint rotated"
 
 
 def scenario_complete(run):
@@ -516,6 +530,7 @@ SCENARIOS = {
     "manual-busy": (scenario_manual_busy, {"steps": 6, "config": {"threshold": "90k"}, "env": {"TOKENS_PER_TURN": "4000"}}),
     "ignore": (scenario_ignore, {"scenario": "ignore"}),
     "invalid": (scenario_invalid, {"scenario": "invalid"}),
+    "session-file": (scenario_session_file, {"scenario": "session-file", "steps": 8}),
     "complete": (scenario_complete, {"scenario": "complete"}),
     "blocked": (scenario_blocked, {"scenario": "blocked"}),
     "loop": (scenario_loop, {"scenario": "loop"}),

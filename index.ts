@@ -388,7 +388,14 @@ export default function piSegue(pi: ExtensionAPI): void {
 			}
 			const input: CheckpointInput = { status: params.status as CheckpointStatus, note: params.note, updated: params.updated, references: params.references };
 			const c = loaded.config;
-			const { errors, files, references } = validateCheckpoint(input, { cwd: ctx.cwd, requestedAt: phase.at, requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars });
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			const { errors, files, references } = validateCheckpoint(input, {
+				cwd: ctx.cwd,
+				requestedAt: phase.at,
+				requiredFiles: c.checkpointFiles,
+				minNoteChars: c.minNoteChars,
+				sessionDir: sessionFile ? dirname(sessionFile) : undefined,
+			});
 			if (errors.length) {
 				phase.invalid++;
 				if (phase.invalid >= MAX_INVALID_CHECKPOINTS) {
@@ -398,7 +405,6 @@ export default function piSegue(pi: ExtensionAPI): void {
 				throw new Error(`Checkpoint rejected: ${errors.join(" ")} Fix this and call segue_checkpoint again.`);
 			}
 
-			const sessionFile = ctx.sessionManager.getSessionFile();
 			const document = renderCheckpointDocument({
 				input,
 				files,

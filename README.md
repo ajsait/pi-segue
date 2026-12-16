@@ -206,7 +206,7 @@ changes Pi settings, models or compaction.
 ```sh
 npm install                       # dev types only
 npm run check && npm test         # typecheck + unit tests
-python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (25 scenarios, ~30 s)
+python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (26 scenarios, ~30 s)
 tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/without Lull and Orca extensions, typing during rotations
 tests/live/make-task.sh DIR       # disposable project with a real multi-milestone task for live runs
 ```

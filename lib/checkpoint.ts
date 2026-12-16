@@ -1,7 +1,7 @@
 // Checkpoint validation and the checkpoint document. Validation is mechanical on purpose:
 // the model's claim is accepted only if the files it names exist and were modified after
 // the checkpoint was requested, and the note is long enough to be a real handoff.
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { MAX_NOTE_CHARS } from "./config.ts";
 
@@ -34,7 +34,14 @@ const MTIME_SLACK_MS = 2_000;
 
 export function validateCheckpoint(
 	input: CheckpointInput,
-	opts: { cwd: string; requestedAt: number; requiredFiles: string[]; minNoteChars: number },
+	opts: {
+		cwd: string;
+		requestedAt: number;
+		requiredFiles: string[];
+		minNoteChars: number;
+		/** Pi's session directory: its files change on their own, so freshness there proves nothing. */
+		sessionDir?: string;
+	},
 ): ValidationResult {
 	const errors: string[] = [];
 	const note = (input.note ?? "").trim();
@@ -42,6 +49,8 @@ export function validateCheckpoint(
 	if (note.length < minChars) errors.push(`note is ${note.length} characters; at least ${minChars} are needed for status "${input.status}".`);
 	if (note.length > MAX_NOTE_CHARS) errors.push(`note is ${note.length} characters; keep it under ${MAX_NOTE_CHARS} and link to files instead of copying them.`);
 
+	// Skip the rule when the project lives inside the session directory (e.g. --session-dir .).
+	const sessionDir = opts.sessionDir && !isInside(opts.cwd, opts.sessionDir) && resolve(opts.cwd) !== resolve(opts.sessionDir) ? opts.sessionDir : undefined;
 	const files: CheckedFile[] = [];
 	const seen = new Set<string>();
 	for (const path of input.updated ?? []) {
@@ -57,6 +66,10 @@ export function validateCheckpoint(
 		}
 		if (!stat.isFile()) {
 			errors.push(`${path} is not a file.`);
+			continue;
+		}
+		if (sessionDir && isInside(absolute, sessionDir)) {
+			errors.push(`${path} is written by Pi itself, so it can't show checkpoint progress. Update a project file instead, or list it under references.`);
 			continue;
 		}
 		if (stat.size === 0) errors.push(`${path} is empty.`);
@@ -80,6 +93,18 @@ export function validateCheckpoint(
 		}
 	}
 	return { errors, files, references };
+}
+
+function isInside(path: string, dir: string): boolean {
+	const real = (p: string) => {
+		try {
+			return realpathSync(p);
+		} catch {
+			return resolve(p);
+		}
+	};
+	const rel = relative(real(dir), real(path));
+	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 export interface ProjectFacts {

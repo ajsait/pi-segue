@@ -7,6 +7,8 @@
 // (SEGUE_SCENARIO): task | ignore | complete | blocked | invalid | loop.
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 
 type Block = { type: "text"; text: string } | { type: "toolCall"; name: string; arguments: Record<string, unknown> };
 
@@ -81,7 +83,15 @@ function decide(messages: any[]): Block[] | "fail" {
 		if (!wrote) {
 			return [{ type: "toolCall", name: "write", arguments: { path: "CHECKPOINT.md", content: `# Checkpoint\nDONE_THROUGH=${done}\nNEXT: step ${done + 1}\n` } }];
 		}
-		if (rejected) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
+		if (SCENARIO === "session-file" && !rejected && process.env.SEGUE_SESSION_DIR) {
+			// First claims a Pi session file (always freshly modified) as its checkpoint file.
+			const session = readdirSync(process.env.SEGUE_SESSION_DIR, { recursive: true }).map(String).find((f) => f.endsWith(".jsonl"));
+			const note = "Objective: steps. DONE_THROUGH=" + done + ". ".padEnd(260, ".");
+			if (session && !sinceReq.some((m) => m.role === "toolResult" && textOf(m).includes("written by Pi"))) {
+				return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note, updated: [join(process.env.SEGUE_SESSION_DIR, session)] } }];
+			}
+		}
+		if (rejected && !(SCENARIO === "session-file" && textOf(reqResult).includes("written by Pi"))) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
 		const note = `Objective: complete steps 1..${STEPS} (each appends to steps.log and creates step-k.txt). DONE_THROUGH=${done}. Next action: run step ${done + 1}. Verification: steps.log lists each step once. No pending approvals. Checkpoint file: CHECKPOINT.md. `.padEnd(260, ".");
 		return [{ type: "toolCall", name: "segue_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
 	}

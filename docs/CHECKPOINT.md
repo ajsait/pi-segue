@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, publ
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 25 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 26 scripted RPC
 scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -19,7 +19,7 @@ scenarios, 5 TUI variants, 5 live runs in Orca panes with real models. Research 
 
 ## Unreleased slice (branch `improvements`)
 
-Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 25/25 scripted RPC scenarios (two full runs), 5/5 TUI variants.
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 12/12 unit tests, 26/26 scripted RPC scenarios (two full runs), 5/5 TUI variants.
 
 - **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
   `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
@@ -42,6 +42,10 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 25/25 scripted R
   TUI `typing`: 4 messages typed into the real editor during 4 rotations, each delivered once, none blocked.
   All 4 landed while checkpointing: the post-checkpoint window is milliseconds, so the hold path itself is
   proven over RPC only.
+- **Validation: Pi's own files aren't checkpoint evidence.** Files in the session directory (session `.jsonl`,
+  earlier `.segue.md`) are always freshly modified, so listing them under `updated` proved nothing. Now
+  rejected with the reason (rule skipped if the project is inside the session directory). Unit tests; scripted
+  `session-file` fails without the fix (accepted), passes with it (rejected, corrected checkpoint rotates).
 - Harness: the scripted model keeps a checkpoint request pending across user messages (as a real model
   would); optional `RESPONSE_DELAY_MS`; `capped` waits for the `/segue on` reply (it flaked once under load).
 
@@ -68,7 +72,7 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 8 | Uncommitted changes preserved | PASS | live checkpoints record `git status` (e.g. ` M src/textkit.js`); run 5: M6 uncommitted at rotation, committed by the new session |
 | 9 | Effective configuration preserved | PASS | live: settings default is Opus, new sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
 | 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
-| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing`, `error` (provider error in the checkpoint turn → paused, `/segue now` rotates) |
+| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing`, `session-file` (Pi session file listed as evidence → rejected), `error` (provider error in the checkpoint turn → paused, `/segue now` rotates) |
 | 12 | Failed recovery handling | PASS | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop`, `loop-late` (fresh session too close to the threshold → paused); `kickoff-error` (recovery run fails → Pi stays in the new session, "continue" resumes, no duplicates). The `sendMessage` rejection branch stays untested: not reachable through documented APIs |
 | 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run; user input during a rotation is delivered once and never to a blocked turn (scripted `steer-*`, `followup-write`, TUI `typing`) |
 | 14 | Pending approval preserved | PASS | live run 3: `blocked`, no rotation, M6 never started; live run 4: approval constraint (only in the prompt) carried through 4 checkpoints, M6 never started; run 5: approval given → recorded in checkpoint |
@@ -80,7 +84,7 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 20 | Without Lull/Orca | PASS | TUI `plain`; all RPC scenarios run with `--no-extensions` |
 | 21 | Ordinary project | PASS | live run 2 (no checkpoint mechanism); scripted default |
 | 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/segue.json`); scripted `project-file` |
-| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 20 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
+| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 26 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
 | 24 | Real task across sessions | PASS | textkit (8 milestones, tests, commits) in live runs 1–5 |
 | 25 | Comparison | PASS | docs/research.md; `viniciusps2/pi-renew` explicit path run on Pi 1.10.0 |
 

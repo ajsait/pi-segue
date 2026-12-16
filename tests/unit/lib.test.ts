@@ -96,6 +96,33 @@ test("a stale file, a missing file, an unlisted required file and a short note a
 	assert.match(result.errors.join("\n"), /at least 200/);
 });
 
+test("files Pi writes itself (the session directory) don't count as updated checkpoint files", () => {
+	const { cwd, note } = project();
+	const sessionDir = mkdtempSync(join(tmpdir(), "segue-sessions-"));
+	const outside = mkdtempSync(join(tmpdir(), "segue-notes-"));
+	const requestedAt = Date.now();
+	writeFileSync(join(sessionDir, "session.jsonl"), "{}");
+	writeFileSync(join(sessionDir, "session.segue.md"), "old checkpoint");
+	writeFileSync(join(outside, "NOTES.md"), "progress");
+	const result = validateCheckpoint(
+		{ status: "continue", note, updated: [join(sessionDir, "session.jsonl"), join(sessionDir, "session.segue.md"), join(outside, "NOTES.md")] },
+		{ cwd, requestedAt, requiredFiles: [], minNoteChars: 200, sessionDir },
+	);
+	assert.equal(result.errors.length, 2, result.errors.join("\n"));
+	for (const error of result.errors) assert.match(error, /written by Pi/);
+	assert.deepEqual(
+		result.files.map((file) => file.path),
+		[join(outside, "NOTES.md")],
+	);
+});
+
+test("the session-directory rule is skipped when the project is inside the session directory", () => {
+	const { cwd, note } = project();
+	writeFileSync(join(cwd, "CHECKPOINT.md"), "state");
+	const result = validateCheckpoint({ status: "continue", note, updated: ["CHECKPOINT.md"] }, { cwd, requestedAt: Date.now() - 1, requiredFiles: [], minNoteChars: 200, sessionDir: cwd });
+	assert.deepEqual(result.errors, []);
+});
+
 test("complete and blocked need only a short note", () => {
 	const { cwd } = project();
 	const result = validateCheckpoint({ status: "complete", note: "All tasks done and verified." }, { cwd, requestedAt: Date.now(), requiredFiles: [], minNoteChars: 200 });
