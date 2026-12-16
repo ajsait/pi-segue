@@ -5,7 +5,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `ajsait/impr
 ## State
 
 MVP complete and verified: `index.ts` + `lib/` (~1050 lines incl. helpers and comments), unit tests, 34 scripted RPC
-scenarios, 7 TUI variants, 5 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
+scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live steer-probe trials (RPC). Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
 ## Decisions
@@ -119,8 +119,17 @@ Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, 13/13 unit tests, 30/30 scri
   extension's message doesn't re-arm. Passes; with the `event.source !== "extension"` check removed (temporary,
   reverted) it FAILS (1 new checkpoint request), so it discriminates. Full suites re-run: 13/13 unit, 34/34
   scripted, 7/7 TUI, passed.
-- Not run: a live (real-model) check of the final-reply and blocked-resume fixes (required by CONTRIBUTING.md for
-  lifecycle changes; the user authorised it, with merge and release).
+- Live check (Haiku 4.5 low, Orca panes, `--no-extensions -e ./index.ts` + Lull + the three Orca extensions,
+  `/segue on`, disposable repos under `/tmp/pi-segue-live/`), 2026-12-16: **passed**.
+  - (a) final reply over the threshold (threshold 9k; a no-tools summary of ~28 KB pasted docs ended the turn at
+    11.6k): no checkpoint request, status stayed `↻ 9k`. **Passed.**
+  - (b) tool task in the same session ("work through TASKS.md"): request right after the first tool turn (`read`,
+    11.6k), checkpoint after 4 more tool calls, rotated; the chain rotated twice more (tight 9k threshold), M1
+    committed. **Passed.**
+  - (c) approval gate before M4 (threshold 30k, `PROGRESS.md` required): agent stopped after M3 and asked (17.9k);
+    `/segue now` → `blocked` (first attempt rejected: PROGRESS.md not modified; fixed on retry), no rotation,
+    `↻ paused`. "Approved. Continue with M4 to M8." → status `↻ 30k` at once, M4 done, rotated at 33k, the new
+    session finished M5–M8 (69/69 tests, clean tree). **Passed.**
 - Candidates if continuing: a live run in an Orca pane with a long task near a real threshold.
 
 - Optional: an Opus-length live run near the real 500k threshold (costly; mechanism already proven).
@@ -169,6 +178,8 @@ Live runs (all in Orca panes, closed afterwards):
 | 3 | Haiku 4.5 low | PROGRESS.md, personal prompts, approval gate | 17k | 0 (`blocked`) | approval preserved |
 | 4 | Haiku 4.5 low | same as 3 | 16k | **4** | approval carried, M6 never started; ended `complete` (status semantics then clarified) |
 | 5 | Opus 5.5 medium | same as 3 | 30k | 1 (manual, mid-run) | `blocked` with question → approval → rotation → M6 finished in new session |
+| 6 | Haiku 4.5 low | plain | 9k | 3 | final reply over threshold: no request; first tool turn after it: rotated (PR #4) |
+| 7 | Haiku 4.5 low | PROGRESS.md, approval gate | 30k | 1 after approval | `/segue now` → `blocked`, paused; approval re-armed, rotated, all milestones, 69 tests (PR #4) |
 
 Findings fixed during verification: stale `ctx` use inside `withSession`; ambiguous `files` parameter (split into
 `updated` / `references`); `terminate` on complete/blocked cut off the agent's final question; status wording
