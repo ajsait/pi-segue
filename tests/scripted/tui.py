@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""pi-renew TUI tests: the real interactive `pi` in a pseudo-terminal, rendered with pyte,
+scripted local model (no network). Proves rotation in TUI mode (what Orca panes run), with
+and without companion extensions.
+
+    tests/scripted/tui.sh                  all variants
+    tests/scripted/tui.sh plain lull orca  named variants
+    PI_LULL_DIR=... ORCA_EXT_DIR=...       override where companions are copied from
+"""
+import glob, json, os, pty, select, shutil, signal, struct, subprocess, sys, tempfile, time
+import fcntl, termios
+from concurrent.futures import ThreadPoolExecutor
+
+import pyte
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+OUT = tempfile.mkdtemp(prefix="pi-renew-tui-")
+LULL = os.path.expanduser(os.environ.get("PI_LULL_DIR", "~/.pi/agent/git/github.com/ajsait/pi-lull"))
+ORCA_EXT = os.path.expanduser(os.environ.get("ORCA_EXT_DIR", "~/.pi/agent/extensions"))
+
+
+class Failure(Exception):
+    pass
+
+
+class Pi:
+    def __init__(self, name, companions=(), steps=24, cols=120, rows=50):
+        self.root = os.path.join(OUT, name)
+        self.agent, self.project, self.sessions = (os.path.join(self.root, d) for d in ("agent", "project", "sessions"))
+        os.makedirs(f"{self.agent}/extensions")
+        os.makedirs(self.project)
+        json.dump({"radiusIntroShown": True, "lastChangelogVersion": "99", "quietStartup": True}, open(f"{self.agent}/settings.json", "w"))
+        json.dump({"threshold": "20k"}, open(f"{self.agent}/renew.json", "w"))
+        if "lull" in companions:
+            shutil.copytree(LULL, f"{self.agent}/extensions/lull", ignore=shutil.ignore_patterns("tests", ".git", "node_modules", "*.md"))
+            open(f"{self.agent}/lull", "w").write("on\n")
+        if "orca" in companions:
+            for f in glob.glob(f"{ORCA_EXT}/orca-*.ts"):
+                shutil.copy(f, f"{self.agent}/extensions/")
+        subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        self.cols, self.rows = cols, rows
+        self.screen = pyte.Screen(cols, rows)
+        self.stream = pyte.ByteStream(self.screen)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ORCA_", "PI_SESSION", "PI_CODING_AGENT"))}
+        env.update(PI_CODING_AGENT_DIR=self.agent, PI_OFFLINE="1", TERM="xterm-256color", RENEW_SCENARIO="task", TASK_STEPS=str(steps))
+        if "orca" in companions:
+            # Orca's extensions only activate inside an Orca pane; give them a pane identity with
+            # no reachable hook endpoint so they run their normal code paths without reporting anywhere.
+            env.update(ORCA_PANE_KEY="test-pane:leaf", ORCA_AGENT_HOOK_PORT="1", ORCA_AGENT_HOOK_TOKEN="x", ORCA_TAB_ID="test-tab")
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(self.project)
+            os.execvpe("pi", ["pi", "--approve", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-mcp",
+                              "--session-dir", self.sessions, "-e", f"{ROOT}/index.ts", "-e", f"{HERE}/model.ts",
+                              "--model", "renew-test/scripted", "--thinking", "high"], env)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        t0 = time.time()
+        self.wait_for("(auto)", 60, "Pi did not start")
+        self.startup = time.time() - t0
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            ready, _, _ = select.select([self.fd], [], [], 0.05)
+            if ready:
+                try:
+                    data = os.read(self.fd, 65536)
+                except OSError:
+                    raise Failure("pi exited")
+                if b"\x1b[6n" in data:
+                    os.write(self.fd, b"\x1b[1;1R")
+                self.stream.feed(data)
+
+    def text(self):
+        return "\n".join("".join(self.screen.buffer[y][x].data for x in range(self.cols)).rstrip() for y in range(self.rows))
+
+    def type(self, text):
+        os.write(self.fd, text.encode())
+        self.pump(0.3)
+        os.write(self.fd, b"\r")
+        self.pump(0.5)
+        if text.startswith("/") and any(line.strip() == text for line in self.text().splitlines()[-8:]):
+            os.write(self.fd, b"\r")  # the first Enter accepted the autocomplete suggestion
+            self.pump(0.5)
+
+    def wait_for(self, needle, timeout=30, message=None):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.2)
+            if needle in self.text():
+                return
+        raise Failure(message or f"timed out waiting for {needle!r}")
+
+    def alive(self):
+        return os.waitpid(self.pid, os.WNOHANG) == (0, 0)
+
+    def close(self):
+        open(f"{self.root}/screen.txt", "w").write(self.text())
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.kill(self.pid, sig)
+            except ProcessLookupError:
+                return
+            end = time.time() + 5
+            while time.time() < end:
+                if os.waitpid(self.pid, os.WNOHANG) != (0, 0):
+                    return
+                time.sleep(0.1)
+
+
+def run_variant(name):
+    companions = {"plain": (), "lull": ("lull",), "orca": ("orca",), "orca+lull": ("orca", "lull")}[name]
+    pi = None
+    start = time.time()
+    try:
+        pi = Pi(name, companions)
+        pi.type("/renew on")
+        pi.wait_for("pi-renew on", 10)
+        pi.type("Do the task: steps 1 to 24.")
+        pi.wait_for("ALL_DONE", 90, "task did not finish")
+        pi.pump(1)
+        if not pi.alive():
+            raise Failure("pi exited")
+        files = sorted(glob.glob(f"{pi.sessions}/*.jsonl"))
+        steps = [l.strip() for l in open(f"{pi.project}/steps.log")]
+        if len(files) < 4:
+            raise Failure(f"{len(files) - 1} rotations")
+        if steps != [f"step-{k}" for k in range(1, 25)]:
+            raise Failure(f"steps {steps}")
+        screen = pi.text()
+        if "↻ pi-renew: continued from checkpoint" not in screen:
+            raise Failure("kickoff line not rendered")
+        if "↻ 20k" not in screen:
+            raise Failure("footer status not visible")
+        if "Do the task: steps 1 to 24." in screen:
+            raise Failure("the original prompt is still on screen: the view was not replaced by a fresh session")
+        return name, True, f"{len(files) - 1} rotations in TUI, 24 steps once each ({time.time() - start:.0f}s)"
+    except Exception as error:
+        return name, False, f"{type(error).__name__}: {error}"
+    finally:
+        if pi:
+            pi.close()
+
+
+def main():
+    names = sys.argv[1:] or ["plain", "lull", "orca", "orca+lull"]
+    print(f"pi {subprocess.run(['pi', '--version'], capture_output=True, text=True).stdout.strip()} · TUI")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(run_variant, names))
+    failed = 0
+    for name, ok, detail in results:
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {name:10} {detail}")
+    if failed or os.environ.get("KEEP"):
+        print(f"screens: {OUT}")
+    else:
+        shutil.rmtree(OUT, ignore_errors=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
