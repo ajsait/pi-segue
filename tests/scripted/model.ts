@@ -14,6 +14,10 @@ const SCENARIO = process.env.SEGUE_SCENARIO ?? "task";
 const STEPS = Number(process.env.TASK_STEPS ?? 12);
 const PER_TURN = Number(process.env.TOKENS_PER_TURN ?? 4000);
 let jumped = false;
+// FAIL_ON_REQUEST=1: the first response to a checkpoint request is a (non-retryable) provider error.
+let failedRequest = false;
+// FAIL_ON_KICKOFF=1: the first response to a recovery prompt is a (non-retryable) provider error.
+let failedKickoff = false;
 
 function textOf(message: any): string {
 	const c = message?.content;
@@ -22,7 +26,7 @@ function textOf(message: any): string {
 	return c.map((p: any) => (p.type === "text" ? p.text : "")).join("\n");
 }
 
-function decide(messages: any[]): Block[] {
+function decide(messages: any[]): Block[] | "fail" {
 	const assistants = messages.filter((m) => m.role === "assistant");
 	const lastUser = [...messages].reverse().find((m) => m.role === "user" || m.role === "custom");
 	const lastUserIdx = messages.lastIndexOf(lastUser);
@@ -46,6 +50,14 @@ function decide(messages: any[]): Block[] {
 	}
 
 	const isRequest = lastUserText.startsWith("[pi-segue]") && !lastUserText.includes("<checkpoint");
+	if (lastUserText.includes("<checkpoint") && sinceUser.length === 0 && process.env.FAIL_ON_KICKOFF === "1" && !failedKickoff) {
+		failedKickoff = true;
+		return "fail";
+	}
+	if (isRequest && process.env.FAIL_ON_REQUEST === "1" && !failedRequest) {
+		failedRequest = true;
+		return "fail";
+	}
 	const lastText = textOf(lastResult);
 	if (/Recorded \(|has not requested|rotation cancelled|already saved/.test(lastText)) return [{ type: "text", text: `STOPPED ${lastText.slice(0, 40)}` }];
 	if (isRequest) {
@@ -96,13 +108,17 @@ export default function (pi: ExtensionAPI): void {
 			const summarising = messages.some((m) => m.role === "user" && textOf(m).startsWith("<conversation>"));
 			let summaryDone = 0;
 			if (summarising) for (const m of messages) for (const x of textOf(m).matchAll(/step-(\d+) >> steps.log|DONE_THROUGH=(\d+)/g)) summaryDone = Math.max(summaryDone, Number(x[1] ?? x[2]));
-			const step: Block[] = summarising ? [{ type: "text", text: `COMPACTION_SUMMARY DONE_THROUGH=${summaryDone}` }] : decide(messages);
+			const decided = summarising ? [{ type: "text" as const, text: `COMPACTION_SUMMARY DONE_THROUGH=${summaryDone}` }] : decide(messages);
+			const step: Block[] = decided === "fail" ? [] : decided;
 			const assistants = messages.filter((m) => m.role === "assistant").length;
 			// JUMP_AT=n: the n-th assistant message reports a context that crosses Pi's own
 			// auto-compaction trigger in one step (a huge tool result, for example).
 			const jump = !jumped && !summarising && Number(process.env.JUMP_AT ?? 0) === assistants + 1;
 			if (jump) jumped = true;
-			const input = SCENARIO === "loop" ? 60_000 : jump ? 90_000 : 2_000 + PER_TURN * assistants;
+			// BASE_AFTER_ROTATION=n: a recovered conversation starts at n tokens (big instructions + checkpoint).
+			const recovered = messages.some((m) => textOf(m).includes("<checkpoint"));
+			const base = recovered && process.env.BASE_AFTER_ROTATION ? Number(process.env.BASE_AFTER_ROTATION) : 2_000;
+			const input = SCENARIO === "loop" ? 60_000 : jump ? 90_000 : base + PER_TURN * assistants;
 			const stream = createAssistantMessageEventStream();
 			const output: any = {
 				role: "assistant",
@@ -116,6 +132,14 @@ export default function (pi: ExtensionAPI): void {
 			};
 			(async () => {
 				stream.push({ type: "start", partial: output });
+				if (decided === "fail") {
+					await new Promise((r) => setTimeout(r, 20));
+					output.stopReason = "error";
+					output.errorMessage = "scripted invalid request (not retryable)";
+					stream.push({ type: "error", reason: "error", error: output });
+					stream.end();
+					return;
+				}
 				let n = 0;
 				for (const b of step) {
 					await new Promise((r) => setTimeout(r, 20));

@@ -169,8 +169,10 @@ Lull on and without it.
 |---|---|
 | Never rotates | `/segue` shows `off` (run `/segue on`), or the threshold is above the current context. `threshold: unavailable` means the model's window is too small for headroom + compaction reserve; lower `headroom`. |
 | "rotation cancelled because the run was interrupted" | You pressed Escape during the checkpoint turn. `/segue now` retries. |
+| "rotation cancelled because the run failed" | The provider returned an error during the checkpoint turn. `/segue now` retries. |
 | "the agent stopped without a valid checkpoint" / "checkpoint rejected 3 times" | The model didn't complete the checkpoint. The reasons are in the conversation. `/segue now` retries; consider a stronger model or a simpler prompt. |
-| "context is already … right after a rotation" | The new conversation started above the threshold (very large checkpoint or project instructions). Raise the threshold or shorten them. |
+| "context reached … only N turn(s) after a rotation" | The new conversation starts at or close to the threshold (very large checkpoint or project instructions), so rotating again would make no real progress. Raise the threshold or shorten them. |
+| Recovery prompt ends with a provider error | The new session keeps the checkpoint in its context; send "continue" once the provider works again. |
 | "reached maxRotations" | Safety cap. Raise `maxRotations` or `/segue on` again later. |
 | Config warning on startup | The message names the file and key; invalid keys fall back to defaults. |
 
@@ -199,7 +201,7 @@ changes Pi settings, models or compaction.
 ```sh
 npm install                       # dev types only
 npm run check && npm test         # typecheck + unit tests
-python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (17 scenarios, ~15 s)
+python3 tests/scripted/run.py     # real Pi, scripted local model, RPC mode (20 scenarios, ~20 s)
 tests/scripted/tui.sh             # real Pi TUI in a pseudo-terminal, with/without Lull and Orca extensions
 tests/live/make-task.sh DIR       # disposable project with a real multi-milestone task for live runs
 ```

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- Fix: a provider error during the checkpoint turn no longer leaves pi-segue stuck "checkpointing"; the
+  rotation is cancelled and paused, and `/segue now` retries.
+- Loop guard: a fresh session that reaches the threshold within its first 3 turns (not only the first) pauses
+  automatic rotation instead of rotating every couple of steps.
+
 ## [0.1.0] - 2026-12-16
 
 - Automatic session rotation at a context threshold (`/segue on`), manual rotation (`/segue now`).

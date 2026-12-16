@@ -48,6 +48,8 @@ const STATUS_KEY = "pi-segue";
 const MAX_REMINDERS = 2;
 /** Rejected segue_checkpoint calls before the rotation is abandoned. */
 const MAX_INVALID_CHECKPOINTS = 3;
+/** A recovered conversation that reaches the threshold within this many turns would rotate without real progress. */
+const MIN_TURNS_AFTER_ROTATION = 3;
 
 /** Persisted per session (custom entry) and carried into the replacement session. */
 interface ChainState {
@@ -85,7 +87,9 @@ export default function piSegue(pi: ExtensionAPI): void {
 	let phase: Phase = { kind: "watching" };
 	let loaded: LoadedConfig = loadConfig([]);
 	let turnsThisSession = 0;
-	let recovering = false;
+	let recovered = false;
+	/** Context tokens at the first turn of a recovered conversation. */
+	let recoveredBase: number | undefined;
 	let lastCheckpointPath: string | undefined;
 
 	function newChain(): ChainState {
@@ -192,7 +196,8 @@ export default function piSegue(pi: ExtensionAPI): void {
 		reloadConfig(ctx);
 		phase = { kind: "watching" };
 		turnsThisSession = 0;
-		recovering = false;
+		recovered = false;
+		recoveredBase = undefined;
 		lastCheckpointPath = undefined;
 		setToolActive(false);
 		for (const error of loaded.errors) notify(ctx, `pi-segue config: ${error}`, "warning");
@@ -213,7 +218,7 @@ export default function piSegue(pi: ExtensionAPI): void {
 	async function adoptCarry(carry: Carry, ctx: ExtensionContext): Promise<void> {
 		state = { ...carry.state, rotations: carry.state.rotations + 1, rotatedOut: undefined };
 		persist();
-		recovering = true;
+		recovered = true;
 		lastCheckpointPath = carry.checkpointPath;
 		// newSession() starts from the settings default model; restore what the chain was using.
 		if (carry.model && (ctx.model?.provider !== carry.model.provider || ctx.model?.id !== carry.model.id)) {
@@ -243,17 +248,15 @@ export default function piSegue(pi: ExtensionAPI): void {
 		if (!state.enabled || phase.kind !== "watching" || event.outcome !== "completed") return;
 		const tokens = ctx.getContextUsage()?.tokens;
 		const t = threshold(ctx);
-		if (tokens == null || !t || tokens < t.tokens) {
-			recovering = false;
+		if (recovered && recoveredBase === undefined && tokens != null) recoveredBase = tokens;
+		if (tokens == null || !t || tokens < t.tokens) return;
+		if (recovered && turnsThisSession <= MIN_TURNS_AFTER_ROTATION) {
+			// The fresh conversation starts so close to the threshold that rotating again would make
+			// little or no progress. Leave it to the user (native compaction still protects the window).
+			const start = recoveredBase != null ? `; it started at ${formatTokens(recoveredBase)}` : "";
+			pause(ctx, `context reached ${formatTokens(tokens)} only ${turnsThisSession} turn(s) after a rotation (threshold ${formatTokens(t.tokens)}${start}); automatic rotation paused to avoid a loop. Lower the instructions/checkpoint size or raise the threshold.`, "error");
 			return;
 		}
-		if (recovering && turnsThisSession <= 1) {
-			// The fresh conversation is over the threshold before doing any work: rotating again
-			// would loop. Leave it to the user (native compaction still protects the window).
-			pause(ctx, `context is already ${formatTokens(tokens)} right after a rotation (threshold ${formatTokens(t.tokens)}); automatic rotation paused to avoid a loop. Lower the instructions/checkpoint size or raise the threshold.`, "error");
-			return;
-		}
-		recovering = false;
 		if (state.rotations >= loaded.config.maxRotations) {
 			pause(ctx, `reached maxRotations (${loaded.config.maxRotations}); automatic rotation paused. Native compaction remains active.`);
 			return;
@@ -285,6 +288,12 @@ export default function piSegue(pi: ExtensionAPI): void {
 	pi.on("agent_settled", (event, ctx) => {
 		if (event.aborted && (phase.kind === "requested" || phase.kind === "ready")) {
 			pause(ctx, "rotation cancelled because the run was interrupted. Run /segue now to retry.", "info");
+			return;
+		}
+		// Still waiting at settle means the run ended without our continuation (a provider error,
+		// for example): agent_before_settle only sees completed runs. Don't stay stuck waiting.
+		if (phase.kind === "requested") {
+			pause(ctx, "rotation cancelled because the run failed before a checkpoint was saved. Run /segue now to retry.", "error");
 			return;
 		}
 		if (phase.kind !== "ready") return;

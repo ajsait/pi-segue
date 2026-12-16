@@ -275,6 +275,20 @@ def scenario_loop(run):
     return "1 rotation, then loop guard"
 
 
+def scenario_loop_late(run):
+    """A fresh session that crosses the threshold after a turn or two (not the first) also pauses,
+    instead of rotating every couple of steps until maxRotations."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) == 2, f"expected exactly one rotation, got {len(files) - 1} ({run.notifications})")
+    expect(any("avoid a loop" in n for n in run.notifications), f"notifications {run.notifications}")
+    expect(run.steps() == [f"step-{k}" for k in range(1, 13)], f"steps {run.steps()}")
+    return "1 rotation, then late loop guard; work continued"
+
+
 def scenario_max(run):
     """maxRotations bounds an unattended chain."""
     run.prompt("/segue on")
@@ -349,6 +363,49 @@ def scenario_abort(run):
     return "abort -> rotation cancelled"
 
 
+def scenario_error(run):
+    """A provider error during the checkpoint turn cancels the rotation instead of leaving it stuck;
+    /segue now then rotates normally."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 12.")
+    run.wait_quiet(3)
+    expect(len(run.session_files()) == 1, "rotated despite the failed checkpoint turn")
+    expect(any("run failed" in n for n in run.notifications), f"no failure notification: {run.notifications}")
+    run.notifications.clear()
+    run.prompt("/segue status")
+    run.wait_quiet(1)
+    expect(any("paused" in n for n in run.notifications), f"status after the error: {run.notifications}")
+    run.prompt("/segue now")
+    run.wait_quiet(4)
+    files = run.session_files()
+    expect(len(files) >= 2, f"/segue now did not rotate after the error ({run.notifications})")
+    chain_checks(run, files)
+    expect(run.steps() == [f"step-{k}" for k in range(1, 13)], f"steps {run.steps()}")
+    return "error -> paused, not stuck; /segue now rotates; steps once each"
+
+
+def scenario_kickoff_error(run):
+    """The recovery prompt's run fails in the new session (provider error): Pi stays up in the new
+    session with the checkpoint in its context, and a plain "continue" resumes without redoing work."""
+    run.prompt("/segue on")
+    run.wait_quiet(1)
+    run.prompt("Do the task: steps 1 to 8.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(len(files) == 2, f"expected one rotation before the failure, got {len(files) - 1} ({run.notifications})")
+    expect(run.proc.poll() is None, "Pi exited after the failed recovery run")
+    errors = [e for e in files[1][1] if e.get("type") == "message" and e["message"].get("stopReason") == "error"]
+    expect(errors, "the recovery run did not fail as scripted")
+    before = run.steps()
+    run.prompt("Continue.")
+    run.wait_quiet(3)
+    files = run.session_files()
+    expect(run.steps() == [f"step-{k}" for k in range(1, 9)], f"steps {run.steps()} (before continue: {before})")
+    expect("ALL_DONE" in run.text_of(files[-1][1]), "work did not finish after continue")
+    return f"recovery run failed, Pi stayed in the new session, continue finished the work ({len(files) - 1} rotations)"
+
+
 def scenario_resume_old(run):
     """Re-opening a rotated-out session does not resume automation there."""
     run.prompt("/segue on")
@@ -419,11 +476,14 @@ SCENARIOS = {
     "complete": (scenario_complete, {"scenario": "complete"}),
     "blocked": (scenario_blocked, {"scenario": "blocked"}),
     "loop": (scenario_loop, {"scenario": "loop"}),
+    "loop-late": (scenario_loop_late, {"env": {"BASE_AFTER_ROTATION": "17000"}}),
     "max": (scenario_max, {"steps": 24, "config": {"threshold": "20k", "maxRotations": 2}}),
     "project-file": (scenario_project_file, {"steps": 6, "project_config": {"checkpointFiles": ["CHECKPOINT.md"]}}),
     "project-missing": (scenario_project_missing, {"project_config": {"checkpointFiles": ["docs/STATE.md"]}}),
     "off": (scenario_off, {"steps": 8}),
     "abort": (scenario_abort, {"env": {}}),
+    "error": (scenario_error, {"env": {"FAIL_ON_REQUEST": "1"}}),
+    "kickoff-error": (scenario_kickoff_error, {"steps": 8, "env": {"FAIL_ON_KICKOFF": "1"}}),
     "resume-old": (scenario_resume_old, {"steps": 6}),
     "cancelled": (scenario_cancelled, {"steps": 8, "env": {"SEGUE_CANCEL_SWITCH": "1"}}),
     "compaction": (scenario_compaction, {"steps": 16, "config": {"threshold": "40k"}, "env": {"JUMP_AT": "3"}, "settings": {"compaction": {"keepRecentTokens": 1}}}),

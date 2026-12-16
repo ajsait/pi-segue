@@ -4,7 +4,7 @@ Updated: 2026-12-16 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main`, publ
 
 ## State
 
-MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 17 scripted RPC
+MVP complete and verified: `index.ts` + `lib/` (~900 lines incl. helpers and comments), unit tests, 20 scripted RPC
 scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research and decisions:
 `docs/research.md`, `docs/decisions.md`.
 
@@ -16,6 +16,20 @@ scenarios, 4 TUI variants, 5 live runs in Orca panes with real models. Research 
 - Released **v0.1.0** (GitHub release and tag). Not published to npm.
 - Not installed globally. To use: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## Unreleased slice (branch `improvements`)
+
+Verified 2026-12-16 on Pi 1.10.0, macOS: typecheck, unit tests, 20/20 scripted RPC scenarios, 4/4 TUI variants.
+
+- **Fixed: stuck after a failed checkpoint turn.** A provider error during the checkpoint turn skipped
+  `agent_before_settle`, so the phase stayed `requested` (status "checkpointing", `/segue now` said "already
+  waiting"). Reproduced with scripted `error` (red), fixed in `agent_settled`, green.
+- **Loop guard widened.** A recovered session crossing the threshold within its first 3 turns now pauses
+  (was: first turn only). Scripted `loop-late` (fresh sessions start at 17k of a 20k threshold) rotated 4 times
+  for 12 steps before the fix; now 1 rotation, then paused, work continues.
+- **Failed recovery evidence.** Scripted `kickoff-error`: the recovery run errors in the new session; Pi stays up
+  there and "continue" finishes the work with no duplicates. `sendMessage` rejection itself is not reachable
+  through documented APIs (`before_agent_start` errors are swallowed; provider/auth failures become error turns).
 
 ## Next steps (if continuing)
 
@@ -40,19 +54,19 @@ the user's real Pi setup (Lull, Orca extensions, global skills), disposable repo
 | 8 | Uncommitted changes preserved | PASS | live checkpoints record `git status` (e.g. ` M src/textkit.js`); run 5: M6 uncommitted at rotation, committed by the new session |
 | 9 | Effective configuration preserved | PASS | live: settings default is Opus, new sessions stayed on Haiku/low; scripted: model + thinking `high` in every session; tools restored; extensions/skills reload (startup lists in live panes) |
 | 10 | Previous sessions accessible | PASS | files kept, `parentSession` chain; scripted `resume-old` switches back to a rotated-out session |
-| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing` |
-| 12 | Failed recovery handling | PARTIAL | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop` (fresh session unusable → paused). Kickoff-send failure path is coded (notify, never throws) but not forced in a test |
+| 11 | Failed checkpoint handling | PASS | scripted `ignore` (2 reminders → paused), `invalid` (3 rejections → paused), `project-missing`, `error` (provider error in the checkpoint turn → paused, `/segue now` rotates) |
+| 12 | Failed recovery handling | PASS | scripted `cancelled` (another extension refuses the new session → stays, paused, state restored); `loop`, `loop-late` (fresh session too close to the threshold → paused); `kickoff-error` (recovery run fails → Pi stays in the new session, "continue" resumes, no duplicates). The `sendMessage` rejection branch stays untested: not reachable through documented APIs |
 | 13 | Manual pause and cancellation | PASS | scripted `off`, `abort` (abort during checkpoint turn cancels rotation); first `abort` attempt also showed Escape during recovery stops the recovered run |
 | 14 | Pending approval preserved | PASS | live run 3: `blocked`, no rotation, M6 never started; live run 4: approval constraint (only in the prompt) carried through 4 checkpoints, M6 never started; run 5: approval given → recorded in checkpoint |
 | 15 | Completed-task detection | PASS | scripted `complete`, `manual`; live run 2 (`complete` at the second crossing → no rotation) |
 | 16 | No duplicate execution | PASS | steps.log exactly once per step in every scripted/TUI scenario; rotation token makes stale dispatches no-ops |
-| 17 | No infinite rotation loops | PASS | scripted `loop`, `max` |
+| 17 | No infinite rotation loops | PASS | scripted `loop`, `loop-late`, `max` |
 | 18 | Native compaction compatibility | PASS | scripted `compaction` (Pi auto-compacts after a one-turn spike; rotation still happens; steps once), `capped` (95% capped below compaction → rotates, never compacts); unit tests for the cap |
 | 19 | Lull and Orca compatibility | PASS | TUI `lull`, `orca`, `orca+lull`; live runs with Lull + Orca's status/prefill/title extensions; Orca's agent record follows the newest session |
 | 20 | Without Lull/Orca | PASS | TUI `plain`; all RPC scenarios run with `--no-extensions` |
 | 21 | Ordinary project | PASS | live run 2 (no checkpoint mechanism); scripted default |
 | 22 | Project with existing checkpoint | PASS | live runs 1, 3, 4, 5 (`PROGRESS.md` required via `.pi/segue.json`); scripted `project-file` |
-| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 17 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
+| 23 | Isolation (projects, concurrent sessions) | PASS | scripted suite runs 20 Pi processes, 6 concurrently, separate projects; live runs ran alongside this agent and another Pi agent in Orca without interference; state is per session (ADR-0004) |
 | 24 | Real task across sessions | PASS | textkit (8 milestones, tests, commits) in live runs 1–5 |
 | 25 | Comparison | PASS | docs/research.md; `viniciusps2/pi-renew` explicit path run on Pi 1.10.0 |
 
