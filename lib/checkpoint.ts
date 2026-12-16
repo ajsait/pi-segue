@@ -10,7 +10,10 @@ export type CheckpointStatus = "continue" | "complete" | "blocked";
 export interface CheckpointInput {
 	status: CheckpointStatus;
 	note: string;
-	files?: string[];
+	/** Checkpoint/progress files written for this checkpoint: must exist and be freshly modified. */
+	updated?: string[];
+	/** Other files the next conversation should read: must exist. */
+	references?: string[];
 }
 
 export interface CheckedFile {
@@ -23,6 +26,7 @@ export interface CheckedFile {
 export interface ValidationResult {
 	errors: string[];
 	files: CheckedFile[];
+	references: string[];
 }
 
 /** Clock tolerance for file mtimes (coarse filesystems, clock skew). */
@@ -40,7 +44,7 @@ export function validateCheckpoint(
 
 	const files: CheckedFile[] = [];
 	const seen = new Set<string>();
-	for (const path of input.files ?? []) {
+	for (const path of input.updated ?? []) {
 		const absolute = isAbsolute(path) ? path : resolve(opts.cwd, path);
 		if (seen.has(absolute)) continue;
 		seen.add(absolute);
@@ -56,14 +60,26 @@ export function validateCheckpoint(
 			continue;
 		}
 		if (stat.size === 0) errors.push(`${path} is empty.`);
-		if (stat.mtimeMs + MTIME_SLACK_MS < opts.requestedAt) errors.push(`${path} was not modified after the checkpoint was requested.`);
+		if (stat.mtimeMs + MTIME_SLACK_MS < opts.requestedAt) {
+			errors.push(`${path} was not modified after the checkpoint was requested (list files you only want the next conversation to read under references instead).`);
+		}
 		files.push({ path, absolute, modifiedAt: stat.mtimeMs, bytes: stat.size });
 	}
 	for (const required of opts.requiredFiles) {
 		const absolute = resolve(opts.cwd, required);
-		if (!seen.has(absolute)) errors.push(`required checkpoint file ${required} must be updated and listed in files.`);
+		if (!seen.has(absolute)) errors.push(`required checkpoint file ${required} must be updated and listed in updated.`);
 	}
-	return { errors, files };
+	const references: string[] = [];
+	for (const path of input.references ?? []) {
+		const absolute = isAbsolute(path) ? path : resolve(opts.cwd, path);
+		try {
+			statSync(absolute);
+			references.push(absolute);
+		} catch {
+			errors.push(`reference ${path} does not exist.`);
+		}
+	}
+	return { errors, files, references };
 }
 
 export interface ProjectFacts {
@@ -76,6 +92,7 @@ export interface ProjectFacts {
 export function renderCheckpointDocument(opts: {
 	input: CheckpointInput;
 	files: CheckedFile[];
+	references?: string[];
 	facts: ProjectFacts;
 	createdAt: Date;
 	sessionFile?: string;
@@ -103,6 +120,10 @@ export function renderCheckpointDocument(opts: {
 	if (files.length) {
 		lines.push(`- Checkpoint files updated by the agent:`);
 		for (const file of files) lines.push(`  - ${file.absolute}`);
+	}
+	if (opts.references?.length) {
+		lines.push(`- Read first:`);
+		for (const ref of opts.references) lines.push(`  - ${ref}`);
 	}
 	lines.push(``, `## Handoff note`, ``, input.note.trim(), ``);
 	return lines.join("\n");

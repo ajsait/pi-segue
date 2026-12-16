@@ -314,7 +314,8 @@ export default function piRenew(pi: ExtensionAPI): void {
 				description: "continue: authorised work remains. complete: the task is finished. blocked: no further safe progress without the user.",
 			}),
 			note: Type.String({ description: "Self-contained handoff for the next conversation." }),
-			files: Type.Optional(Type.Array(Type.String(), { description: "Checkpoint or progress files you updated." })),
+			updated: Type.Optional(Type.Array(Type.String(), { description: "Checkpoint or progress files written for this checkpoint (must be modified after the request)." })),
+			references: Type.Optional(Type.Array(Type.String(), { description: "Other files the next conversation should read first (must exist)." })),
 		}),
 		defaultActive: false,
 		async execute(_id, params, _signal, _onUpdate, ctx) {
@@ -324,9 +325,9 @@ export default function piRenew(pi: ExtensionAPI): void {
 			if (phase.kind !== "requested") {
 				throw new Error("pi-renew has not requested a checkpoint. Do not call renew_checkpoint unless asked.");
 			}
-			const input: CheckpointInput = { status: params.status as CheckpointStatus, note: params.note, files: params.files };
+			const input: CheckpointInput = { status: params.status as CheckpointStatus, note: params.note, updated: params.updated, references: params.references };
 			const c = loaded.config;
-			const { errors, files } = validateCheckpoint(input, { cwd: ctx.cwd, requestedAt: phase.at, requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars });
+			const { errors, files, references } = validateCheckpoint(input, { cwd: ctx.cwd, requestedAt: phase.at, requiredFiles: c.checkpointFiles, minNoteChars: c.minNoteChars });
 			if (errors.length) {
 				phase.invalid++;
 				if (phase.invalid >= MAX_INVALID_CHECKPOINTS) {
@@ -340,6 +341,7 @@ export default function piRenew(pi: ExtensionAPI): void {
 			const document = renderCheckpointDocument({
 				input,
 				files,
+				references,
 				facts: await projectFacts(ctx.cwd),
 				createdAt: new Date(),
 				sessionFile,

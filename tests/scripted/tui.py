@@ -39,6 +39,7 @@ class Pi:
             for f in glob.glob(f"{ORCA_EXT}/orca-*.ts"):
                 shutil.copy(f, f"{self.agent}/extensions/")
         subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        open(f"{self.project}/README.md", "w").write("disposable test project\n")
         self.cols, self.rows = cols, rows
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)

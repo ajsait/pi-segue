@@ -56,14 +56,14 @@ function decide(messages: any[]): Block[] {
 		const rejected = lastResult?.isError && textOf(lastResult).includes("Checkpoint rejected");
 		if (SCENARIO === "invalid") {
 			// Always claims a checkpoint file it never wrote.
-			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note: "x".repeat(300), files: ["NEVER_WRITTEN.md"] } }];
+			return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note: "x".repeat(300), updated: ["NEVER_WRITTEN.md"] } }];
 		}
 		if (!wrote) {
 			return [{ type: "toolCall", name: "write", arguments: { path: "CHECKPOINT.md", content: `# Checkpoint\nDONE_THROUGH=${done}\nNEXT: step ${done + 1}\n` } }];
 		}
 		if (rejected) return [{ type: "text", text: "REJECTED_UNEXPECTEDLY" }];
 		const note = `Objective: complete steps 1..${STEPS} (each appends to steps.log and creates step-k.txt). DONE_THROUGH=${done}. Next action: run step ${done + 1}. Verification: steps.log lists each step once. No pending approvals. Checkpoint file: CHECKPOINT.md. `.padEnd(260, ".");
-		return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note, files: ["CHECKPOINT.md"] } }];
+		return [{ type: "toolCall", name: "renew_checkpoint", arguments: { status: "continue", note, updated: ["CHECKPOINT.md"], references: ["README.md"] } }];
 	}
 
 	if (done >= STEPS) return [{ type: "text", text: `ALL_DONE steps=${STEPS}` }];

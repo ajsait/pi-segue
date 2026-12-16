@@ -19,10 +19,11 @@ export function checkpointMechanism(opts: { requiredFiles: string[]; minNoteChar
 		"How to finish (required): call the renew_checkpoint tool once, on its own, as your last action, with:",
 		'- status: "continue" if authorised work remains, "complete" if the task is finished, "blocked" if no further safe progress is possible without the user',
 		`- note: the self-contained handoff described above (at least ${opts.minNoteChars} characters for "continue")`,
-		"- files: paths of checkpoint or progress files you updated (pi-renew checks that they exist and were just modified)",
+		"- updated: checkpoint or progress files you wrote for this checkpoint, if any (pi-renew checks they were modified after this request)",
+		"- references: other files the next conversation should read first, such as specs, plans or instructions (must exist)",
 	];
 	if (opts.requiredFiles.length) {
-		lines.push(`This project requires these files to be updated and listed in files: ${opts.requiredFiles.join(", ")}`);
+		lines.push(`This project requires these checkpoint files to be updated and listed in updated: ${opts.requiredFiles.join(", ")}`);
 	}
 	lines.push("Don't call any other tool after renew_checkpoint.");
 	return lines.join("\n");

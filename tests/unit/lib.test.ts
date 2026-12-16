@@ -74,7 +74,7 @@ test("a fresh, listed checkpoint file and a long note are accepted", () => {
 	const { cwd, note } = project();
 	const requestedAt = Date.now();
 	writeFileSync(join(cwd, "CHECKPOINT.md"), "state");
-	const result = validateCheckpoint({ status: "continue", note, files: ["CHECKPOINT.md"] }, { cwd, requestedAt, requiredFiles: ["CHECKPOINT.md"], minNoteChars: 200 });
+	const result = validateCheckpoint({ status: "continue", note, updated: ["CHECKPOINT.md"], references: ["CHECKPOINT.md"] }, { cwd, requestedAt, requiredFiles: ["CHECKPOINT.md"], minNoteChars: 200 });
 	assert.deepEqual(result.errors, []);
 	assert.equal(result.files.length, 1);
 });
@@ -85,10 +85,11 @@ test("a stale file, a missing file, an unlisted required file and a short note a
 	const past = new Date(Date.now() - 60_000);
 	utimesSync(join(cwd, "old.md"), past, past);
 	const result = validateCheckpoint(
-		{ status: "continue", note: "too short", files: ["old.md", "nope.md"] },
+		{ status: "continue", note: "too short", updated: ["old.md", "nope.md"], references: ["gone.md"] },
 		{ cwd, requestedAt: Date.now(), requiredFiles: ["docs/CHECKPOINT.md"], minNoteChars: 200 },
 	);
-	assert.equal(result.errors.length, 4, result.errors.join("\n"));
+	assert.equal(result.errors.length, 5, result.errors.join("\n"));
+	assert.match(result.errors.join("\n"), /reference gone.md does not exist/);
 	assert.match(result.errors.join("\n"), /not modified after/);
 	assert.match(result.errors.join("\n"), /does not exist/);
 	assert.match(result.errors.join("\n"), /required checkpoint file docs\/CHECKPOINT.md/);
