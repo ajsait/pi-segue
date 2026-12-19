@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1] - 2026-12-19
+
+- Docs: the README suggests `.pi/PROGRESS.md` for projects that want an enforced progress file but have no
+  convention yet, and says any path works except Pi's session directory. Without `checkpointFiles` nothing is
+  required. No behaviour change.
+
 ## [0.4.0] - 2026-12-17
 
 - Leaner recovery: the default recovery prompt reads the project's instructions and the checkpoint, then opens
