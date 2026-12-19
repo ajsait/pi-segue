@@ -1,6 +1,6 @@
 # Development checkpoint
 
-Updated: 2026-12-17 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.4.0), public at github.com/ajsait/pi-segue
+Updated: 2026-12-19 · Pi 1.10.0 · macOS · Orca 1.4.305 · branch `main` (0.4.1), public at github.com/ajsait/pi-segue
 
 ## State
 
@@ -13,10 +13,18 @@ scenarios, 7 TUI variants, 7 live runs in Orca panes with real models, 9 live st
 - Public name: **pi-segue** (renamed from the provisional pi-renew, which clashes with `viniciusps2/pi-renew`).
 - Public repository `ajsait/pi-segue`; `main` protected like pi-lull (PRs, code-owner review by @ajsait,
   required CI check, linear history, no force pushes). CI green on Pi 1.10.0 and latest.
-- Released **v0.1.0**, **v0.2.0**, **v0.3.0**, **v0.3.1** and **v0.4.0** (GitHub releases and tags). Not published to npm.
+- Released **v0.1.0**, **v0.2.0**, **v0.3.0**, **v0.3.1**, **v0.4.0** and **v0.4.1** (GitHub releases and tags). Not published to npm.
 - Installed globally from git (user scope, `~/.pi/agent/settings.json`), updated with `pi update --extensions`;
   0.3.1 installed 2026-12-17. New users: `pi install git:github.com/ajsait/pi-segue` and copy
   `examples/personal-segue.json` (plus the two prompt files) to `~/.pi/agent/segue.json`.
+
+## 0.4.1 (docs only): `.pi/PROGRESS.md` suggestion
+
+README: projects with no progress convention that want one enforced can use `.pi/PROGRESS.md`; any path works
+except Pi's session directory; without `checkpointFiles` nothing is required. No code change. Verified
+2026-12-19: `validateCheckpoint` (real `lib/checkpoint.ts`, temp project) accepts a required, fresh
+`.pi/PROGRESS.md` and rejects an `updated` file inside the session dir; typecheck and unit tests on the release
+branch. Scripted/TUI suites not run (no code change).
 
 ## 0.4.0 slice (PR #8, released 0.4.0): leaner recovery, background jobs, lasting locations
 

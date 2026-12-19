@@ -137,6 +137,11 @@ default compaction reserve). `examples/` contains a full personal checkpoint and
 The agent updates `PROGRESS.md` and lists it; pi-segue refuses the checkpoint until it has really been
 updated, and the new conversation is pointed at it. No second source of truth.
 
+No progress file yet but want one enforced? `.pi/PROGRESS.md` keeps it per worktree and out of your product
+files; decide whether `.pi/` is committed or ignored. Any path works except Pi's session directory, whose
+files change on their own. Without `checkpointFiles`, nothing is required: the note and the `.segue.md`
+checkpoint next to the session carry the handoff.
+
 ## How it works
 
 1. After each completed turn that called tools, if enabled and `ctx.getContextUsage().tokens` ≥ threshold,
